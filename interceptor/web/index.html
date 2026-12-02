@@ -494,7 +494,8 @@ function renderChecks(d) {
     `<tr><td><span class="pill ${CKP[i.status]}">${i.status}</span></td><td>${esc(i.name)}<div class="note">${esc(i.detail)}</div></td></tr>`).join('');
   walkOn = !!w.active;
   $('wkbtn').textContent = walkOn ? 'Finish walk test' : 'Start walk test';
-  $('wknote').textContent = w.active ? (w.paused ? 'PAUSED: ' : '') + (w.note || 'Watching. Actuate each input by hand.') : (w.result ? `Last: ${w.when} · saved ${w.file}` : '');
+  $('wknote').textContent = w.active ? (w.paused ? 'PAUSED: ' : '') + (w.note || 'Watching. Actuate each input by hand.') : (w.note || (w.result ? `Last: ${w.when} · saved ${w.file}` : ''));
+  $('wknote').className = !w.active && w.note ? 'fl' : 'note';
   $('wkprog').className = 'verdict ' + (w.active ? (w.paused ? 'bad' : 'meh') : /^PASS/.test(w.result) ? 'good' : w.result ? 'meh' : '');
   $('wkprog').textContent = w.active ? `${w.ok} of ${w.total} inputs checked` : (w.result || '');
   $('wkpairs').innerHTML = (w.pairs || []).map(p => `<div class="note">${p.a} / ${p.b}: ${p.changes ? `${p.changes} change(s) together, worst ${p.worst_ms} ms` : 'not tested yet'}

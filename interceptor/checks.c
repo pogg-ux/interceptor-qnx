@@ -344,8 +344,11 @@ static void walk_start(char *msg, size_t n)
 {
     int known;
     if (walk_active) { snprintf(msg, n, "walk test already running"); return; }
-    if (output_power_on(&known)) { snprintf(msg, n, "walk test refused: output power is ON. Open the guard door (or don't reset the safety relay) first"); return; }
-    if (!known) { snprintf(msg, n, "walk test refused: can't see the safety relay taps yet"); return; }
+    if (output_power_on(&known)) {
+        snprintf(walk_reason, sizeof walk_reason, "Can't start: the outputs have power. Open the guard door first (safety relay must be off).");
+        snprintf(msg, n, "walk test refused: output power is ON. Open the guard door (or don't reset the safety relay) first"); return;
+    }
+    if (!known) { snprintf(walk_reason, sizeof walk_reason, "Can't start: the safety relay taps aren't reporting yet."); snprintf(msg, n, "walk test refused: can't see the safety relay taps yet"); return; }
     nwp = 0;
     for (int i = 0; i < N_OF(DI_NAMES) && nwp < WALK_MAX; i++) {
         if (in_list(DI_NAMES[i], WALK_SKIP, N_OF(WALK_SKIP))) continue;
@@ -444,6 +447,7 @@ static void walk_finish(const char *why, char *msg, size_t n)
                       wpairs[k].failed ? " - TOO SLOW" : "");
     save_text("walk", txt, walk_file, sizeof walk_file);
     walk_active = 0;
+    walk_reason[0] = 0;
     snprintf(msg, n, "walk test %s (%s)", walk_result, walk_file);
 }
 
