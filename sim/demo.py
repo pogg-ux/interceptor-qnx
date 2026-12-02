@@ -20,6 +20,9 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from modbus_tcp import ModbusTCPClient  # noqa: E402
+from plc_watch import read_status  # noqa: E402
 ap = argparse.ArgumentParser()
 ap.add_argument("--web", default="http://localhost:8090")
 ap.add_argument("--only", default="")
@@ -76,11 +79,62 @@ def wait_alert(before, timeout, want):
     return False
 
 
+CYCLING = range(110, 211)
+
+
+def plc():
+    """The PLC's own status (state, fault, cycles), read from OpenPLC."""
+    c = None
+    try:
+        c = ModbusTCPClient("127.0.0.1", 502)
+        return read_status(c)
+    except (OSError, ConnectionError, ValueError):
+        return None
+    finally:
+        try:
+            c.sock.close()
+        except Exception:
+            pass
+
+
+def wait_state(states, timeout):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        s = plc()
+        if s and s["state"] in states:
+            return s
+        time.sleep(0.1)
+    return None
+
+
+def ensure_cycling(timeout=45):
+    """Get the machine back into auto cycling, the way an operator would:
+    reset a fault, wait for homing, press Start. Confirms it, or says why not."""
+    t0 = time.time()
+    last_press = 0
+    while time.time() - t0 < timeout:
+        s = plc()
+        st = s["state"] if s else None
+        if st in CYCLING:
+            return True
+        if time.time() - last_press > 4:
+            if st in (900, 999):
+                sim("press", "PB_RESET"); last_press = time.time()
+            elif st == 40:
+                sim("press", "PB_START"); last_press = time.time()
+        time.sleep(0.3)
+    s = plc()
+    print("  " + RED + "machine did not restart: PLC state %s fault %s" % (
+        s and s["name"], s and s["fault"]) + END)
+    if s and s["fault"] == 130:
+        print("  (homing timeout: the table is off home. Restart with stop.sh / start.sh)")
+    return False
+
+
 def recover(after_estop=False):
     if after_estop:
         sim("twist"); sim("poweron"); time.sleep(3.0)
-    sim("press", "PB_RESET"); time.sleep(2.5)
-    sim("press", "PB_START")
+    ensure_cycling()
 
 
 def step(k):
@@ -92,7 +146,8 @@ if step(0):
     The machine runs its cycle. The PLC's I/O traffic passes through the
     Interceptor on QNX untouched; it watches, timestamps and compares every
     motion with what Teach Mode learned.""")
-    sim("press", "PB_RESET"); time.sleep(2); sim("press", "PB_START")
+    if not ensure_cycling():
+        sys.exit(1)
     time.sleep(args.normal_s)
 
 if step(1):
@@ -127,7 +182,9 @@ if step(3):
     The pump contactor's main contact has welded shut. Someone hits the E-stop:
     the coil drops, but the pump keeps running. The PLC's aux contact looks normal.""")
     n0, _ = alerts()
-    sim("fault", "F2_m1_welded", 1); time.sleep(1)
+    sim("fault", "F2_m1_welded", 1)
+    ensure_cycling()
+    wait_state({140}, 25)          # E-stop while the press dwells: table locked, safe to home after
     sim("estop")
     wait_alert(n0, 10, "F2")
     time.sleep(2)
@@ -141,6 +198,7 @@ if step(4):
     The eject solenoid coil dies. The PLC turns the output on and, 5 seconds
     later, faults with a generic timeout. The Interceptor shows exactly where
     the chain broke: output ON, but the cylinder never left home.""")
+    ensure_cycling()
     n0, _ = alerts()
     sim("fault", "F8_eject_dead", 1)
     wait_alert(n0, 40, "F8")
