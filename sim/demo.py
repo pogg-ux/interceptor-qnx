@@ -118,9 +118,11 @@ def ensure_cycling(timeout=45):
         if st in CYCLING:
             return True
         if time.time() - last_press > 4:
-            if st in (900, 999):
+            if st in (0, 900, 999):          # IDLE after power-up, fault, guard stop: Reset
                 sim("press", "PB_RESET"); last_press = time.time()
-            elif st == 40:
+            elif st == 20:                   # waiting for the pump: start it at the selector
+                sim("poweron"); last_press = time.time()
+            elif st == 40:                   # READY: Start
                 sim("press", "PB_START"); last_press = time.time()
         time.sleep(0.3)
     s = plc()
