@@ -1,0 +1,49 @@
+# Test results (real setup)
+
+Measured on the EVO X2: QNX 8.0 in QEMU (x86_64, KVM) under WSL2 Ubuntu 24.04, OpenPLC v3 running the
+GIPC program, field simulator rev 2. Interceptor v7. Taught once on 2026-11-27; tests run 2026-12-01.
+All numbers below are copied from the runs, not estimated.
+
+## Fault detection (all with the PLC seeing nothing wrong at the time)
+| Fault (injected in the simulator) | Interceptor alert | Time to alert |
+|---|---|---|
+| F1 sticking clamp valve (+60 ms per cycle) | clamp close took 594 ms; baseline 411 ms (limit 435), slow 3 times in a row | 22.6 s (3 cycles) |
+| F2 welded pump contactor + E-stop | pump contactor coil off but main contact stays ON for 114 ms: welded contact | 0.5 s |
+| F3 lazy guard channel (B lags 0.6 s) | guard channels A/B disagree for 101 ms | 0.5 s |
+| F4 slow safety relay (+180 ms) + E-stop | safety contacts took 223 ms to open; baseline 42 ms (limit 126) | 0.5 s |
+| F5 pump wear (0.6) | peak pressure 1491 vs 1639 psi; pump current 25.5 vs 22.9 A; vibration 3.8 vs 2.0 mm/s | 27.3 s |
+| F6 encoder slipping (15 counts per index) | 985 counts per index vs 1000 baseline, 3 in a row | 24.4 s |
+| F7 weak heater (0.4) | heater duty 586 vs 401.8 to hold temperature, 3 in a row | 42.1 s |
+| F8 dead eject solenoid | eject output ON, but the retract switch never opened (normally 25 ms) and the extend switch never made (normally 506 ms) | 13.2 s from the fault; 4.0 s after the output turned on, before the PLC's own 5 s timeout |
+
+F5 also slowed the press stroke (2322 vs 2016 ms); the Interceptor reported the symptom (slower press, F1 timing) and the cause (pump pressure, current, vibration) side by side.
+
+## Passthrough performance (forwarding time = data in to data out, per chunk)
+| | Value |
+|---|---|
+| Average | 112–117 µs |
+| Worst case seen | 2.49 ms (during E-stops), vs the PLC's 20 ms poll cycle |
+| Under load (60 s: 4 ssh loops reading every /dev/interceptor file + 8 web clients at full speed) | 20,761 chunks forwarded, **0 over 1 ms**, average 112.5 µs, 0 bad frames |
+| Modbus integrity | 614,772 requests / 614,772 replies, 0 exceptions, 0 bad frames (one 66-minute run) |
+| Machine timing through QNX | cycle 10.4 s, same as direct |
+
+QNX thread priorities (SCHED_RR): passthrough 28, resource manager 16, black box writer 12, web 8.
+
+## Persistence
+| | Result |
+|---|---|
+| Taught map (50 motion baselines, safety response 42 ms, 75 labels) | Survived 4 days and repeated restarts of QNX |
+| Usage meters | "Continuous since 2026-11-27": 2.8 pump-hours, 899 cycles, 7 E-stops, 7 power losses at the time of the test |
+| Black box | One file per alert in /data/home/qnxuser/blackbox, named by UTC time |
+
+## Found by testing on the real PLC, fixed
+1. OpenPLC switches some outputs in the same scan; the broken-chain rule now only expects a shared result when its twin output also switched.
+2. A teach-time coincidence (operator releasing Reset as the heater relay came on) was learned as a chain; operator controls are now never treated as results.
+3. F6 false alert from one double-length index (two moves counted as one); now ignored, trends use the median.
+4. F7 false alert while the platen warmed up after sitting idle; heater duty is now judged only at temperature.
+5. Black box files overwrote each other across restarts; now timestamped.
+6. Demo recovery after an E-stop (cold boot to IDLE, homing) made scriptable and verified from the PLC's state.
+
+## Not yet tested on the real setup
+- F10 coil, F16 seal bypass, F18 filter (tested in the simulator only)
+- Desktop pop-up notifications (blocked by Windows/Chrome settings on this PC; dashboard alerts work)
