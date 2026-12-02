@@ -10,13 +10,12 @@
 #include <time.h>
 
 #define BB_SECONDS   60
-#define BB_MIN_GAP_S 10           /* at most one freeze every 10 s */
-#define BB_KEEP      50
+#define BB_MIN_GAP_S 10           /* per fault type: at most one freeze every 10 s */
 
 static char dir[200];
 static unsigned long count;
 static char last[256];
-static uint64_t last_t;
+static struct { char code[24]; uint64_t t; } recent[16];
 
 struct job { char path[256]; char *text; size_t len; };
 
@@ -35,7 +34,7 @@ void blackbox_init(const char *d)
 {
     snprintf(dir, sizeof dir, "%s", d);
     mkdir(dir, 0755);
-    count = 0; last[0] = 0; last_t = 0;
+    count = 0; last[0] = 0; memset(recent, 0, sizeof recent);
 }
 unsigned long blackbox_count(void) { return count; }
 const char *blackbox_last(void) { return last[0] ? last : "(none yet)"; }
@@ -44,8 +43,14 @@ const char *blackbox_dir(void) { return dir; }
 void blackbox_freeze(const char *code, const char *text)
 {
     uint64_t now = ev_since_start_ns();
-    if (count && now - last_t < (uint64_t)BB_MIN_GAP_S * 1000000000ULL) return;
-    last_t = now;
+    int slot = -1, oldest = 0;
+    for (int i = 0; i < 16; i++) {
+        if (!strcmp(recent[i].code, code)) { slot = i; break; }
+        if (recent[i].t < recent[oldest].t) oldest = i;
+    }
+    if (slot >= 0 && now - recent[slot].t < (uint64_t)BB_MIN_GAP_S * 1000000000ULL) return;
+    if (slot < 0) { slot = oldest; snprintf(recent[slot].code, sizeof recent[slot].code, "%s", code); }
+    recent[slot].t = now ? now : 1;
 
     size_t cap = 512 * 1024;
     char *buf = malloc(cap);
@@ -82,7 +87,9 @@ void blackbox_freeze(const char *code, const char *text)
     char safe[24];
     snprintf(safe, sizeof safe, "%s", code);
     for (char *c = safe; *c; c++) if (*c == ' ' || *c == '/') *c = '_';
-    snprintf(j->path, sizeof j->path, "%s/bb_%03lu_%s.txt", dir, count % BB_KEEP, safe);
+    char stamp[24];
+    strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", &tm);   /* unique across restarts */
+    snprintf(j->path, sizeof j->path, "%s/bb_%s_%s.txt", dir, stamp, safe);
     snprintf(last, sizeof last, "%s", j->path);
     j->text = buf;
     j->len = len;

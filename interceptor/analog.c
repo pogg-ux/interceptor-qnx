@@ -6,7 +6,7 @@
 
 void rules_raise(const char *code, const char *text);   /* rules.c */
 
-enum dir { BAD_LOW, BAD_HIGH, BAD_BOTH };
+enum dir { BAD_LOW, BAD_HIGH, BAD_BOTH, NO_ALERT };
 
 struct metric {
     const char *name, *code, *unit, *meaning;
@@ -33,9 +33,12 @@ static struct metric M[] = {
     { "index_counts",   "F6 ENCODER", "cts", "encoder counts per index",      BAD_BOTH, 0.008, 0.008 },
     { "heater_duty",    "F7 HEATER",  "",    "heater duty to hold temp",      BAD_HIGH, 0.25, 0.25 },
     { "filter_dp_psi",  "F18 FILTER", "psi", "filter pressure drop",          BAD_HIGH, 0.25, 0.25 },
+    /* Context only (no alerts): normal platen temperature, so heater duty is
+     * judged only at temperature, not while warming up after a stop. */
+    { "platen_temp",    "-",          "raw", "platen temperature",            NO_ALERT, 0.03, 0.03 },
 };
 #define NM ((int)(sizeof M / sizeof M[0]))
-enum { PEAK, RISE, AMPS, VIB, COIL, OIL, IDX, DUTY, FILT };
+enum { PEAK, RISE, AMPS, VIB, COIL, OIL, IDX, DUTY, FILT, TEMP };
 
 #define BASE_N 10
 static int teaching;
@@ -55,6 +58,7 @@ static void sample(int k, double v)
         }
         return;
     }
+    if (m->dir == NO_ALERT) return;
     double band = 3 * m->base_sd;
     double floor = m->warn_pct * fabs(m->base_mean);
     if (band < floor) band = floor;
@@ -74,14 +78,16 @@ static void sample(int k, double v)
     m->irecent = (m->irecent + 1) % 10;
     if (m->nrecent < 10) m->nrecent++;
     if (m->nrecent == 10 && m->base_mean != 0) {
-        double avg = 0;
-        for (int i = 0; i < 10; i++) avg += m->recent[i];
-        avg /= 10;
+        /* Trend on the median of the last 10: one odd reading can't move it. */
+        double srt[10];
+        memcpy(srt, m->recent, sizeof srt);
+        for (int i = 1; i < 10; i++) for (int j = i; j > 0 && srt[j - 1] > srt[j]; j--) { double x = srt[j]; srt[j] = srt[j - 1]; srt[j - 1] = x; }
+        double avg = (srt[4] + srt[5]) / 2;
         double g = (avg - m->base_mean) / fabs(m->base_mean);
         int tbad = m->dir == BAD_HIGH ? g > m->trend_pct : m->dir == BAD_LOW ? -g > m->trend_pct : fabs(g) > m->trend_pct;
         if (tbad && !m->trend_active) {
             m->trend_active = 1;
-            snprintf(msg, sizeof msg, "%s trend: 10-sample average %.1f %s is %+.0f%% vs baseline %.1f: %s",
+            snprintf(msg, sizeof msg, "%s trend: 10-sample median %.1f %s is %+.0f%% vs baseline %.1f: %s",
                      m->name, avg, m->unit, g * 100, m->base_mean, m->meaning);
             rules_raise(m->code, msg);
         }
@@ -94,7 +100,7 @@ static int hold_on;   static double hold_peak; static uint64_t hold_t0; static d
 static int stroke_on; static double amps_sum, vib_sum, coil_sum; static int amps_n, vib_n, coil_n;
 static int coil_on;
 static int index_on;  static double enc_start;
-static int cycle_on;  static double duty_sum; static int duty_n;
+static int cycle_on;  static double duty_sum; static int duty_n; static double temp_sum; static int temp_n;
 static int stroke_done_read;
 
 void analog_on_event(const struct event *e)
@@ -134,13 +140,21 @@ void analog_on_event(const struct event *e)
         if (point_analog("ENC_COUNT", &v)) {
             double d = v - enc_start;
             if (d < 0) d += ENC_COUNTS_PER_REV;              /* counter wraps once per rev */
-            if (d > 100) sample(IDX, d);                     /* ignore jogs / no move */
+            /* One index only: skip no-moves, and anything over 1.5x a normal index
+             * (two moves counted as one after a jog, stop or restart). */
+            double normal = M[IDX].have_base ? M[IDX].base_mean : 1000.0;
+            if (d > 100 && d < 1.5 * normal) sample(IDX, d);
         }
         index_on = 0;
     }
     if (!strcmp(n, "Y_CLAMP_CLOSE") && e->new_v) {           /* new machine cycle */
-        if (cycle_on && duty_n) sample(DUTY, duty_sum / duty_n);
-        cycle_on = 1; duty_sum = 0; duty_n = 0;
+        if (cycle_on && temp_n) {
+            double t = temp_sum / temp_n;
+            int warming = M[TEMP].have_base && fabs(t - M[TEMP].base_mean) > 0.03 * fabs(M[TEMP].base_mean);
+            sample(TEMP, t);
+            if (duty_n && !warming) sample(DUTY, duty_sum / duty_n);   /* at temperature only */
+        }
+        cycle_on = 1; duty_sum = 0; duty_n = 0; temp_sum = 0; temp_n = 0;
         if (point_analog("FILTER_DP_PSI", &v)) sample(FILT, v);
     }
 }
@@ -163,6 +177,7 @@ void analog_on_frame(void)
     }
     if (coil_on && point_analog("COIL_MA", &v)) { coil_sum += v; coil_n++; }
     if (cycle_on && point_analog("AO_HEAT_DUTY", &v)) { duty_sum += v; duty_n++; }
+    if (cycle_on && point_analog("AI_PLATEN_TEMP", &v)) { temp_sum += v; temp_n++; }
 }
 
 /* ---------------------------------------------------------------- teach */
