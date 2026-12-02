@@ -22,11 +22,19 @@
 
 #ifndef RULE_BASELINE_N
 #define RULE_BASELINE_N   10
+/* "Expected vs actual" rows for every motion (JSON objects, comma-separated). */
+size_t rules_expect_json(char *out, size_t max, int *first);
+/* "FAULT" or "WARNING" for an alert code. */
+const char *rules_severity(const char *code);
 #endif
 #define RULE_WARN_SIGMA   3.0
 #define RULE_WARN_RUN     3
 #ifndef RULE_TREND_N
 #define RULE_TREND_N      20
+/* "Expected vs actual" rows for every motion (JSON objects, comma-separated). */
+size_t rules_expect_json(char *out, size_t max, int *first);
+/* "FAULT" or "WARNING" for an alert code. */
+const char *rules_severity(const char *code);
 #endif
 #define RULE_TREND_PCT    0.25
 #define RULE_PAIR_MS      100.0
@@ -57,4 +65,8 @@ void rules_set_teaching(int on);
 /* End of teaching: freeze safety baselines; returns the slowest (ms, 0 if none). */
 double rules_finish_teach(void);
 
+/* "Expected vs actual" rows for every motion (JSON objects, comma-separated). */
+size_t rules_expect_json(char *out, size_t max, int *first);
+/* "FAULT" or "WARNING" for an alert code. */
+const char *rules_severity(const char *code);
 #endif

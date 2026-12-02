@@ -16,7 +16,7 @@ struct event {
     enum ev_src src;
     char name[24];          /* for EV_ALERT: the rule code, e.g. "F1 timing" */
     int old_v, new_v;       /* old_v = -1: first value seen */
-    char text[72];          /* EV_ALERT only: short reason */
+    char text[120];         /* EV_ALERT only: severity + short reason */
 };
 
 #define EV_RING 4096

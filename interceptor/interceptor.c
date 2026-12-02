@@ -62,6 +62,7 @@
 #include "prio.h"
 #include "slog.h"
 #include "auth.h"
+#include "limits.h"
 
 #define MAX_PAIRS 8
 #define BUF_SIZE  4096
@@ -258,7 +259,7 @@ static void build_views(void)
     b = (struct sbuf){ vbuf, 0, sizeof vbuf };
     sb_printf(&b, "Interceptor event timeline (newest last)   seconds since start, clock %s\n", hr_source());
     int n = ev_recent(recent, 300);
-    char line[160];
+    char line[200];
     for (int i = 0; i < n; i++) { ev_format(&recent[i], line, sizeof line); sb_printf(&b, "%s\n", line); }
     views_set(VIEW_EVENTS, b.p, b.len);
     save_file(EVENTS_PATH, EVENTS_TMP, b.p, b.len);
@@ -311,6 +312,17 @@ static void build_views(void)
     ml = meters_format(vbuf, sizeof vbuf);
     views_set(VIEW_METERS, vbuf, ml);
     save_file(METERS_PATH, METERS_TMP, vbuf, ml);
+
+    /* ---- expected vs actual ---- */
+    {
+        int first = 1;
+        size_t el = 0;
+        el += (size_t)snprintf(vbuf, sizeof vbuf, "{\"rows\":[");
+        el += rules_expect_json(vbuf + el, sizeof vbuf - el, &first);
+        el += analog_expect_json(vbuf + el, sizeof vbuf - el, &first);
+        if (el < sizeof vbuf - 4) el += (size_t)snprintf(vbuf + el, sizeof vbuf - el, "\n]}\n");
+        views_set(VIEW_EXPECT, vbuf, el);
+    }
 
     /* ---- teach ---- */
     ml = teach_format(vbuf, sizeof vbuf);
@@ -384,6 +396,8 @@ static int open_udp(int port)
 }
 
 #define WEBPASS_QNX   "/data/home/qnxuser/interceptor_webpass"
+#define LIMITS_QNX    "/data/home/qnxuser/interceptor_limits.conf"
+#define LIMITS_OTHER  "./interceptor_limits.conf"
 #define WEBPASS_OTHER "./interceptor_webpass"
 
 int main(int argc, char **argv)
@@ -419,6 +433,8 @@ int main(int argc, char **argv)
     meters_init(on_qnx_disk ? METERS_SAVE_QNX : METERS_SAVE_OTHER);
     meters_load();
     blackbox_init(on_qnx_disk ? BLACKBOX_QNX : BLACKBOX_OTHER);
+    limits_init(on_qnx_disk ? LIMITS_QNX : LIMITS_OTHER);
+    int nlim = limits_load();
 
     int ls = open_listen(listen_port);
     if (ls < 0) { perror("listen"); return 1; }
@@ -435,6 +451,7 @@ int main(int argc, char **argv)
     note("priorities: passthrough %d, resmgr %d, black box %d, web %d (SCHED_RR)%s",
          PRIO_PASSTHROUGH, PRIO_RESMGR, PRIO_BLACKBOX, PRIO_WEB, prio_ok ? "" : " - could not set (run as root)");
     note("Also written to %s and %s", LIVE_PATH, EVENTS_PATH);
+    note("builder's ranges: %d loaded from %s", nlim, limits_path());
     int loaded = teach_load();
     if (loaded >= 0) note("Taught map loaded: %d motion baselines from %s", loaded, teach_save_path());
     else note("No taught map yet (%s): baselines will come from the first cycles", teach_save_path());
@@ -520,7 +537,18 @@ int main(int argc, char **argv)
 
         long long now_ms = (long long)(ev_since_start_ns() / 1000000ULL);
         char cmd[128];
-        while (views_pop_cmd(cmd, sizeof cmd)) { note("teach command: %s", cmd); teach_command(cmd); }
+        while (views_pop_cmd(cmd, sizeof cmd)) {
+            if (cmd[0] == '\x01') {                   /* from the logged-in technician page */
+                char msg[120];
+                limits_command(cmd + 1, msg, sizeof msg);
+                note("%s", msg);
+            } else if (!strncmp(cmd, "limit", 5) || !strncmp(cmd, "unlimit", 7)) {
+                note("ranges can only be changed on the technician page (login) or in %s", limits_path());
+            } else {
+                note("teach command: %s", cmd);
+                teach_command(cmd);
+            }
+        }
         mapper_tick(ev_since_start_ns());
         rules_tick(ev_since_start_ns());
         meters_tick(ev_since_start_ns());

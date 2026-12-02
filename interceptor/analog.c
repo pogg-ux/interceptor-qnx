@@ -1,6 +1,7 @@
 #include "analog.h"
 #include "points.h"
 #include "io_map.h"
+#include "limits.h"
 #include <math.h>
 #include <string.h>
 
@@ -19,7 +20,7 @@ struct metric {
     double sum, sum2; int n;    /* learning */
     /* recent */
     double recent[10]; int nrecent, irecent;
-    int over_run, warn_active, trend_active;
+    int over_run, warn_active, trend_active, spec_active;
     double last; unsigned long samples;
 };
 
@@ -43,11 +44,33 @@ enum { PEAK, RISE, AMPS, VIB, COIL, OIL, IDX, DUTY, FILT, TEMP };
 #define BASE_N 10
 static int teaching;
 
+static void spec_check(struct metric *m, double v)
+{
+    char key[64];
+    double mn, mx;
+    const char *note;
+    snprintf(key, sizeof key, "metric:%s", m->name);
+    if (!limits_get(key, &mn, &mx, &note)) { m->spec_active = 0; return; }
+    int out = (!isnan(mn) && v < mn) || (!isnan(mx) && v > mx);
+    if (out && !m->spec_active) {
+        m->spec_active = 1;
+        char code[24], a[24] = "-", b[24] = "-", msg[200];
+        snprintf(code, sizeof code, "%.*s SPEC", (int)strcspn(m->code, " "), m->code);
+        if (!isnan(mn)) snprintf(a, sizeof a, "%g", mn);
+        if (!isnan(mx)) snprintf(b, sizeof b, "%g", mx);
+        snprintf(msg, sizeof msg, "%s %.1f %s outside builder's range %s..%s%s%s",
+                 m->name, v, m->unit, a, b, note[0] ? ": " : "", note);
+        rules_raise(code, msg);
+    }
+    if (!out) m->spec_active = 0;
+}
+
 static void sample(int k, double v)
 {
     struct metric *m = &M[k];
     m->last = v;
     m->samples++;
+    if (!teaching && m->dir != NO_ALERT) spec_check(m, v);
     if (teaching || !m->have_base) {
         m->sum += v; m->sum2 += v * v; m->n++;
         if (!teaching && m->n >= BASE_N) {
@@ -257,6 +280,45 @@ size_t analog_format(char *out, size_t max)
         else
             P("  %-15s learning %d/%d   last %9.1f %-4s %s\n", m->name, m->n, BASE_N, m->last, m->unit, m->code);
     }
+#undef P
+    return len;
+}
+
+size_t analog_expect_json(char *out, size_t max, int *first)
+{
+    size_t len = 0;
+#define P(...) do { if (len < max) { int n_ = snprintf(out + len, max - len, __VA_ARGS__); \
+                    if (n_ > 0) len += (size_t)n_ < max - len ? (size_t)n_ : max - len - 1; } } while (0)
+#define N(v) do { if (isnan(v)) P("null"); else P("%.2f", (v)); } while (0)
+    for (int k = 0; k < NM; k++) {
+        const struct metric *m = &M[k];
+        if (m->dir == NO_ALERT) continue;
+        double band = 3 * m->base_sd, floor = m->warn_pct * fabs(m->base_mean);
+        if (band < floor) band = floor;
+        double lo = NAN, hi = NAN;
+        if (m->have_base) {
+            if (m->dir != BAD_HIGH) lo = m->base_mean - band;
+            if (m->dir != BAD_LOW)  hi = m->base_mean + band;
+        }
+        char key[64];
+        double mn = NAN, mx = NAN;
+        const char *note = "";
+        snprintf(key, sizeof key, "metric:%s", m->name);
+        limits_get(key, &mn, &mx, &note);
+        const char *status = !m->have_base ? "learning" : m->spec_active ? "spec"
+                           : (m->warn_active || m->trend_active) ? "slow" : "ok";
+        P("%s\n {\"kind\":\"measure\",\"key\":\"%s\",\"point\":\"%s\",\"label\":\"%s\",\"unit\":\"%s\",\"expected\":",
+          *first ? "" : ",", key, m->name, m->meaning, m->unit);
+        *first = 0;
+        N(m->have_base ? m->base_mean : NAN);
+        P(",\"lo\":"); N(lo); P(",\"hi\":"); N(hi);
+        P(",\"spec_min\":"); N(mn); P(",\"spec_max\":"); N(mx);
+        P(",\"note\":\"");
+        for (const char *c = note; *c; c++) if (*c != '"' && *c != '\\') P("%c", *c);
+        P("\",\"last\":"); N(m->samples ? m->last : NAN);
+        P(",\"status\":\"%s\",\"source\":\"%s\"}", status, m->from_teach ? "teach" : "learned");
+    }
+#undef N
 #undef P
     return len;
 }

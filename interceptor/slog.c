@@ -18,7 +18,10 @@ int slog_init(void)
     ok = slog2_register(&cfg, &buf, 0) == 0;
     return ok ? 0 : -1;
 }
-void slog_alert(const char *code, const char *text) { if (ok) slog2f(buf, 0, SLOG2_WARNING, "ALERT %s: %s", code, text); }
+void slog_alert(const char *code, const char *text)
+{
+    if (ok) slog2f(buf, 0, strncmp(text, "[FAULT]", 7) ? SLOG2_WARNING : SLOG2_ERROR, "ALERT %s: %s", code, text);
+}
 void slog_info(const char *text) { if (ok) slog2f(buf, 0, SLOG2_INFO, "%s", text); }
 #else
 int  slog_init(void) { return -1; }

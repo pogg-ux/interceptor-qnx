@@ -6,7 +6,9 @@
  *   GET  /api/<view>          any /dev/interceptor view as text
  *   GET  /api/blackbox        list of black-box files
  *   GET  /api/blackbox/<file> one black-box file
- * Nothing here can change the machine: the only POST is the login form.
+ *   POST /api/limits          set/clear a builder's acceptable range (login)
+ * Nothing here can change the machine. The only things a logged-in tech can
+ * change are the Interceptor's own acceptable-range settings.
  */
 #include "httpd.h"
 #include "views.h"
@@ -209,6 +211,31 @@ static void handle(int fd)
     if (!strcmp(path, "/logout")) {
         auth_logout(cookie);
         redirect(fd, "/login", "Set-Cookie: icpt_session=; Path=/; Max-Age=0\r\n");
+        return;
+    }
+    if (!strcmp(method, "POST") && !strcmp(path, "/api/limits")) {
+        /* The only setting a technician can change: the builder's acceptable
+         * ranges, stored by the Interceptor. Never anything on the machine. */
+        if (!auth_session_ok(cookie)) { reply(fd, 401, "text/plain", "login required\n", 15); return; }
+        const char *xr = header(req, "X-Interceptor");
+        if (!xr || strncmp(xr, "1", 1)) { reply(fd, 400, "text/plain", "bad request\n", 12); return; }
+        const char *b = strstr(req, "\r\n\r\n");
+        b = b ? b + 4 : "";
+        char key[96] = "", mn[32] = "-", mx[32] = "-", note[96] = "", action[16] = "set";
+        const char *p;
+        if ((p = strstr(b, "key=")))    url_decode(p + 4, key, sizeof key);
+        if ((p = strstr(b, "min=")))    url_decode(p + 4, mn, sizeof mn);
+        if ((p = strstr(b, "max=")))    url_decode(p + 4, mx, sizeof mx);
+        if ((p = strstr(b, "note=")))   url_decode(p + 5, note, sizeof note);
+        if ((p = strstr(b, "action="))) url_decode(p + 7, action, sizeof action);
+        if (!mn[0]) strcpy(mn, "-");
+        if (!mx[0]) strcpy(mx, "-");
+        for (char *c = key; *c; c++) if (*c == ' ') *c = '_';
+        char cmd[260];
+        if (!strcmp(action, "clear")) snprintf(cmd, sizeof cmd, "\x01unlimit %s", key);
+        else snprintf(cmd, sizeof cmd, "\x01limit %s %s %s %s", key, mn, mx, note);
+        views_push_cmd(cmd);
+        reply(fd, 200, "text/plain", "ok\n", 3);
         return;
     }
     if (strcmp(method, "GET")) { reply(fd, 405, "text/plain", "read-only\n", 10); return; }

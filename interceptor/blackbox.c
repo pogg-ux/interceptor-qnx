@@ -69,7 +69,7 @@ void blackbox_freeze(const char *code, const char *text)
     P("--- last %d s of the timeline ---\n", BB_SECONDS);
     static struct event ev[EV_RING];
     int n = ev_recent(ev, EV_RING);
-    char line[160];
+    char line[200];
     for (int i = 0; i < n; i++) {
         if (now - ev[i].t_ns > (uint64_t)BB_SECONDS * 1000000000ULL) continue;
         ev_format(&ev[i], line, sizeof line);

@@ -51,7 +51,7 @@ void ev_push(enum ev_src src, const char *name, int old_v, int new_v)
     e->old_v = old_v;
     e->new_v = new_v;
     e->text[0] = 0;
-    char line[160];
+    char line[200];
     ev_format(e, line, sizeof line);
     puts(line);
     mapper_on_event(e);
@@ -70,7 +70,7 @@ void ev_alert(const char *code, const char *text)
     snprintf(e->name, sizeof e->name, "%s", code);
     snprintf(e->text, sizeof e->text, "%s", text);
     e->old_v = e->new_v = 0;
-    char line[160];
+    char line[200];
     ev_format(e, line, sizeof line);
     puts(line);
     slog_alert(code, text);                 /* QNX system log: slog2info -b interceptor */
@@ -80,7 +80,7 @@ void ev_dump(FILE *f, int n)
 {
     uint64_t have = seq < EV_RING ? seq : EV_RING;
     if ((uint64_t)n > have) n = (int)have;
-    char line[160];
+    char line[200];
     for (uint64_t k = seq - n; k < seq; k++) {
         ev_format(&ring[k % EV_RING], line, sizeof line);
         fprintf(f, "%s\n", line);

@@ -23,6 +23,7 @@ The same Interceptor, with no code changes, applies to industrial saws, injectio
 | **Black box** | Every alert freezes the last 60 s of the timeline and the I/O state to disk. |
 | **Usage meters** | Pump hours, cycles, strokes, E-stops, counted by the Interceptor itself; they survive power loss, unlike the PLC's counters. |
 | **Technician service page** | Password-protected web page served by the Interceptor itself, for a tech at the machine with a phone, tablet or laptop: live I/O, timeline, each fault with what it means and what to check first, black-box viewer, learned map, meters. Nothing on it can move the machine. |
+| **Expected vs actual + builder's ranges** | One page shows, for every learned motion and measurement, what the machine should do (Teach), the normal band, the **builder's acceptable range** (set by people, saved in a plain file the builder can ship with the machine) and the last actual value. Drift from the learned normal = **WARNING**; outside the builder's range, or hard evidence like a welded contact = **FAULT**. |
 | **QNX system log** | Alerts and key events also go to `slogger2`, so `slog2info -b interceptor` shows them next to the system's own messages. |
 
 ### Faults it catches that the PLC doesn't

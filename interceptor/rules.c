@@ -3,6 +3,8 @@
 #include "io_map.h"
 #include "blackbox.h"
 #include "analog.h"
+#include "limits.h"
+#include "teach.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,15 +19,29 @@ static unsigned long nalerts;
 
 static void raise_alert(const char *code, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 #include <stdarg.h>
+/* Severity: FAULT = out of the builder's range, or hard physical evidence
+ * that something is wrong now (welded contact, safety channel discrepancy,
+ * slow safety relay, broken chain). WARNING = drifting from what Teach Mode
+ * learned: still within spec, plan to look at it. */
+const char *rules_severity(const char *code)
+{
+    if (strstr(code, "SPEC")) return "FAULT";
+    if (!strncmp(code, "F2 ", 3) || !strncmp(code, "F3 ", 3) || !strncmp(code, "F4 ", 3) || !strncmp(code, "F8 ", 3))
+        return "FAULT";
+    return "WARNING";
+}
+
 static void raise_alert(const char *code, const char *fmt, ...)
 {
     struct alert *a = &alerts[nalerts++ % ALERT_MAX];
     a->t_ns = ev_since_start_ns();
     snprintf(a->code, sizeof a->code, "%s", code);
+    char body[150];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(a->text, sizeof a->text, fmt, ap);
+    vsnprintf(body, sizeof body, fmt, ap);
     va_end(ap);
+    snprintf(a->text, sizeof a->text, "[%s] %s", rules_severity(code), body);
     ev_alert(code, a->text);
     blackbox_freeze(code, a->text);
 }
@@ -42,7 +58,9 @@ struct chain {
     double recent[RULE_TREND_N]; int nrecent, irecent;
     int over_run;               /* consecutive slow samples */
     int warn_active, trend_active;
+    int spec_active;            /* outside the builder's range */
     double last;
+    unsigned long samples;
 };
 static struct chain chains[CHAIN_MAX];
 static int nchains;
@@ -69,6 +87,25 @@ static void timing_sample(const struct map_sample *s)
     struct chain *c = get_chain(s->out, s->out_v, s->res, s->res_v);
     if (!c) return;
     c->last = s->ms;
+    c->samples++;
+
+    /* Builder's range (set by people), independent of what was learned. */
+    char key[96];
+    double mn, mx;
+    const char *note;
+    snprintf(key, sizeof key, "chain:%s:%d:%s:%d", s->out, s->out_v, s->res, s->res_v);
+    if (limits_get(key, &mn, &mx, &note)) {
+        int out = (!isnan(mn) && s->ms < mn) || (!isnan(mx) && s->ms > mx);
+        if (out && !c->spec_active) {
+            c->spec_active = 1;
+            char a[24] = "-", b[24] = "-";
+            if (!isnan(mn)) snprintf(a, sizeof a, "%g", mn);
+            if (!isnan(mx)) snprintf(b, sizeof b, "%g", mx);
+            raise_alert("F1 SPEC", "%s %s -> %s %s took %.0f ms; builder's range %s..%s ms%s%s",
+                        s->out, onoff(s->out_v), s->res, onoff(s->res_v), s->ms, a, b, note[0] ? ": " : "", note);
+        }
+        if (!out) c->spec_active = 0;
+    } else c->spec_active = 0;
 
     if (!c->have_base) {                      /* learning the baseline */
         c->learn[c->nlearn++] = s->ms;
@@ -349,6 +386,63 @@ size_t rules_format(char *out, size_t max)
     for (int i = 0; i < N_OF(SAFETY_TRIPS); i++)
         if (safety_base[i] > 0) { P("  %-12s %6.0f ms  (%d trips)\n", SAFETY_TRIPS[i], safety_base[i], nsafety[i]); any = 1; }
     if (!any) P("  not measured yet (trip a safety once)\n");
+#undef P
+    return len;
+}
+
+/* ----------------------------------------------- expected vs actual export */
+static void jstr(char *out, size_t max, size_t *len, const char *v)
+{
+    if (*len < max) *len += (size_t)snprintf(out + *len, max - *len, "\"");
+    for (const char *c = v ? v : ""; *c && *len + 2 < max; c++) {
+        if (*c == '"' || *c == '\\') out[(*len)++] = '\\';
+        out[(*len)++] = (*c >= 32) ? *c : ' ';
+    }
+    if (*len < max) *len += (size_t)snprintf(out + *len, max - *len, "\"");
+    if (*len >= max) *len = max - 1;
+}
+static void jnum(char *out, size_t max, size_t *len, double v)
+{
+    if (*len >= max) return;
+    if (isnan(v)) *len += (size_t)snprintf(out + *len, max - *len, "null");
+    else *len += (size_t)snprintf(out + *len, max - *len, "%.1f", v);
+    if (*len >= max) *len = max - 1;
+}
+
+size_t rules_expect_json(char *out, size_t max, int *first)
+{
+    size_t len = 0;
+#define P(...) do { if (len < max) { int n_ = snprintf(out + len, max - len, __VA_ARGS__); \
+                    if (n_ > 0) len += (size_t)n_ < max - len ? (size_t)n_ : max - len - 1; } } while (0)
+    for (int i = 0; i < nchains; i++) {
+        const struct chain *c = &chains[i];
+        char key[96], label[140];
+        snprintf(key, sizeof key, "chain:%s:%d:%s:%d", c->out, c->out_v, c->res, c->res_v);
+        const char *lo = teach_label(c->out), *lr = teach_label(c->res);
+        snprintf(label, sizeof label, "%s %s -> %s %s", lo ? lo : c->out, c->out_v ? "ON" : "off",
+                 lr ? lr : c->res, c->res_v ? "ON" : "off");
+        double spread = c->base_sd;
+        if (spread < 5.0) spread = 5.0;
+        if (spread < 0.02 * c->base_mean) spread = 0.02 * c->base_mean;
+        double hi = c->have_base ? c->base_mean + RULE_WARN_SIGMA * spread : NAN;
+        double mn = NAN, mx = NAN;
+        const char *note = "";
+        limits_get(key, &mn, &mx, &note);
+        const char *status = !c->have_base ? "learning" : c->spec_active ? "spec"
+                           : (c->warn_active || c->trend_active) ? "slow" : "ok";
+        P("%s\n {\"kind\":\"motion\",\"key\":", *first ? "" : ",");
+        *first = 0;
+        jstr(out, max, &len, key);
+        P(",\"point\":"); { char pt[64]; snprintf(pt, sizeof pt, "%s -> %s", c->out, c->res); jstr(out, max, &len, pt); }
+        P(",\"label\":"); jstr(out, max, &len, label);
+        P(",\"unit\":\"ms\",\"expected\":"); jnum(out, max, &len, c->have_base ? c->base_mean : NAN);
+        P(",\"lo\":null,\"hi\":"); jnum(out, max, &len, hi);
+        P(",\"spec_min\":"); jnum(out, max, &len, mn);
+        P(",\"spec_max\":"); jnum(out, max, &len, mx);
+        P(",\"note\":"); jstr(out, max, &len, note);
+        P(",\"last\":"); jnum(out, max, &len, c->samples ? c->last : NAN);
+        P(",\"status\":\"%s\",\"source\":\"%s\"}", status, c->from_teach ? "teach" : "learned");
+    }
 #undef P
     return len;
 }

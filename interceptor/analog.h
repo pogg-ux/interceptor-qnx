@@ -34,4 +34,6 @@ size_t analog_format(char *out, size_t max);
 void analog_save(FILE *f);
 void analog_load_line(const char *line);
 
+/* "Expected vs actual" rows for every measurement (JSON objects, comma-separated). */
+size_t analog_expect_json(char *out, size_t max, int *first);
 #endif

@@ -49,6 +49,21 @@
   #bblist div:hover, #bblist div.on { border-color:var(--accent); }
   #bbview, #mapview, #meterview { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; white-space:pre; overflow:auto; font-size:12.5px; max-height:75vh; margin:0; }
   @media (max-width: 800px) { .bbwrap { grid-template-columns:1fr; } }
+  #exptable { width:100%; border-collapse:collapse; font-size:13px; }
+  #exptable th { text-align:left; color:var(--dim); font-weight:600; font-size:11px; letter-spacing:.08em; text-transform:uppercase; padding:6px 8px; border-bottom:1px solid var(--line); }
+  #exptable td { padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  #exptable td.num { text-align:right; white-space:nowrap; } #exptable .pt { color:var(--dim); font-size:11.5px; }
+  #exptable tr.group td { color:var(--warn); font-size:11px; letter-spacing:.1em; padding-top:16px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700; letter-spacing:.05em; }
+  .p-ok { background:#163327; color:var(--on); } .p-slow { background:#3a2e12; color:var(--warn); }
+  .p-spec { background:#3b1715; color:var(--alert); } .p-learning { background:#1f272c; color:var(--dim); }
+  .note { color:var(--dim); font-size:11.5px; } .fl { color:var(--alert); } .wl { color:var(--warn); }
+  .edit input { width:80px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:4px; padding:4px; font:inherit; }
+  .edit input.n { width:230px; } .edit button { padding:4px 8px; }
+  #alerts .a.warn { border-left-color:var(--warn); background:#1d1a12; } #alerts .a.warn .code { color:var(--warn); }
+  .fault.warn { border-left-color:var(--warn); } .fault.warn h3 { color:var(--warn); }
+  .sev { font-size:11px; font-weight:700; padding:1px 7px; border-radius:9px; margin-right:6px; }
+  .sev.F { background:#3b1715; color:var(--alert); } .sev.W { background:#3a2e12; color:var(--warn); }
   footer { color:var(--dim); padding:4px 18px 16px; font-size:12px; }
   @media (max-width: 1100px) { main { grid-template-columns:1fr; } .wide { grid-column:auto; } }
 </style>
@@ -66,6 +81,7 @@
 <nav id="tabs">
   <button data-tab="overview" class="on">Overview</button>
   <button data-tab="faults">Faults</button>
+  <button data-tab="expect">Expected vs actual</button>
   <button data-tab="blackbox">Black box</button>
   <button data-tab="map">Machine map</button>
   <button data-tab="metersTab">Meters</button>
@@ -80,6 +96,12 @@
 <div id="faults" class="tab">
   <p class="hint">Each alert: what the machine showed, what it means, and what to check first. Newest first.</p>
   <div id="faultlist"></div>
+</div>
+<div id="expect" class="tab">
+  <p class="hint">What the machine should do (learned at Teach) next to what it just did. The builder's range is set by people:
+  outside it is a <b class="fl">FAULT</b>; drifting from the learned normal while still in range is a <b class="wl">WARNING</b>.</p>
+  <table id="exptable"><thead><tr><th>Motion / measurement</th><th>Expected</th><th>Normal band (Teach)</th>
+  <th>Builder's range</th><th>Last</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
 </div>
 <div id="blackbox" class="tab">
   <p class="hint">Every alert froze the last 60 seconds of the timeline and the I/O state at that moment. Pick one.</p>
@@ -185,6 +207,10 @@ $('notify').onclick = async () => {
 if ('Notification' in window && Notification.permission === 'granted') $('notify').textContent = 'Desktop alerts on';
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
+function sev(text) {
+  const m = /^\[(FAULT|WARNING)\]\s*/.exec(text);
+  return m ? { level: m[1], text: text.slice(m[0].length) } : { level: 'WARNING', text };
+}
 function esc(s) { return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
 
 function renderStatus(t) {
@@ -209,11 +235,12 @@ function renderAlerts(t) {
     if (mm) items.push(mm);
   }
   $('alerts').innerHTML = items.length
-    ? items.reverse().slice(0, 12).map(a => `<div class="a"><span class="t">${(+a[1]).toFixed(1)} s</span><span class="code">${esc(a[2])}</span><br>${esc(a[3])}</div>`).join('')
+    ? items.reverse().slice(0, 12).map(a => { const v = sev(a[3]); return `<div class="a ${v.level === 'FAULT' ? '' : 'warn'}"><span class="t">${(+a[1]).toFixed(1)} s</span><span class="sev ${v.level[0]}">${v.level}</span><span class="code">${esc(a[2])}</span><br>${esc(v.text)}</div>`; }).join('')
     : '<div class="none">No alerts. Machine matches its baseline.</div>';
   if (lastAlerts >= 0 && total > lastAlerts && items.length && 'Notification' in window && Notification.permission === 'granted') {
     const a = items[0];
-    new Notification('Interceptor: ' + a[2], { body: a[3], tag: 'interceptor-' + total });
+    const v = sev(a[3]);
+    new Notification(`Interceptor ${v.level}: ${a[2]}`, { body: v.text, tag: 'interceptor-' + total });
   }
   lastAlerts = total;
   lastAlertText = t;
@@ -252,8 +279,10 @@ function renderFaults(t) {
   }
   $('faultlist').innerHTML = items.length ? items.reverse().map(a => {
     const f = FAULTS[family(a.code)] || { title: a.code, meaning: '', check: [] };
-    return `<div class="fault"><span class="t">${a.t.toFixed(1)} s</span><h3>${esc(a.code)} · ${esc(f.title)}</h3>
-      <div class="what">${esc(a.text)}</div><div class="mean">${esc(f.meaning)}</div>
+    const v = sev(a.text);
+    const spec = /SPEC/.test(a.code) ? 'Outside the range the machine builder set. ' : '';
+    return `<div class="fault ${v.level === 'FAULT' ? '' : 'warn'}"><span class="t">${a.t.toFixed(1)} s</span><h3><span class="sev ${v.level[0]}">${v.level}</span>${esc(a.code)} · ${esc(f.title)}</h3>
+      <div class="what">${esc(v.text)}</div><div class="mean">${spec}${v.level === 'WARNING' ? 'Still within spec: drifting from what Teach learned. Plan to look at it. ' : ''}</div><div class="mean">${esc(f.meaning)}</div>
       ${f.check.length ? `<div class="lbl">CHECK FIRST</div><ul>${f.check.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}</div>`;
   }).join('') : '<div class="none" style="color:var(--on)">No alerts. Machine matches its baseline.</div>';
 }
@@ -271,8 +300,54 @@ async function loadBlackbox() {
   });
 }
 
+let editing = null;
+const fmt = (v, u) => v === null || v === undefined ? '–' : `${(+v).toFixed(Math.abs(v) >= 100 ? 0 : 1)}${u ? ' ' + u : ''}`;
+const STATUS = { ok: ['OK', 'p-ok'], slow: ['DRIFTING', 'p-slow'], spec: ['OUT OF SPEC', 'p-spec'], learning: ['LEARNING', 'p-learning'] };
+async function renderExpect() {
+  if (editing) return;                         // don't redraw under the cursor
+  const d = JSON.parse(await get('expect.json'));
+  const rows = d.rows || [];
+  let html = '', kind = '';
+  for (const r of rows) {
+    if (r.kind !== kind) { kind = r.kind; html += `<tr class="group"><td colspan="7">${kind === 'motion' ? 'MOTIONS (output → result, time)' : 'MEASUREMENTS (per stroke / per cycle)'}</td></tr>`; }
+    const band = r.lo === null && r.hi === null ? '–' : r.lo === null ? `up to ${fmt(r.hi, r.unit)}` : r.hi === null ? `at least ${fmt(r.lo, r.unit)}` : `${fmt(r.lo)} – ${fmt(r.hi, r.unit)}`;
+    const spec = r.spec_min === null && r.spec_max === null ? '<span class="note">not set</span>'
+      : `${r.spec_min === null ? '…' : fmt(r.spec_min)} – ${r.spec_max === null ? '…' : fmt(r.spec_max)} ${r.unit}${r.note ? `<div class="note">${esc(r.note)}</div>` : ''}`;
+    const st = STATUS[r.status] || STATUS.learning;
+    html += `<tr data-key="${esc(r.key)}"><td>${esc(r.label)}<div class="pt">${esc(r.point)}${r.source === 'teach' ? ' · taught' : ''}</div></td>
+      <td class="num">${fmt(r.expected, r.unit)}</td><td class="num">${band}</td><td>${spec}</td>
+      <td class="num">${fmt(r.last, r.unit)}</td><td><span class="pill ${st[1]}">${st[0]}</span></td>
+      <td><button class="setr" data-min="${r.spec_min ?? ''}" data-max="${r.spec_max ?? ''}" data-note="${esc(r.note || '')}">Set range</button></td></tr>`;
+  }
+  $('exptable').querySelector('tbody').innerHTML = html || '<tr><td colspan="7" class="note">Nothing learned yet: run the machine or Teach Mode.</td></tr>';
+  $('exptable').querySelectorAll('.setr').forEach(b => b.onclick = () => openEdit(b));
+}
+function openEdit(b) {
+  const tr = b.closest('tr'), key = tr.dataset.key;
+  editing = key;
+  const ed = document.createElement('tr');
+  ed.className = 'edit';
+  ed.innerHTML = `<td colspan="7">Builder's range for <b>${esc(key)}</b>:
+    min <input class="mn" value="${b.dataset.min}"> max <input class="mx" value="${b.dataset.max}">
+    note <input class="n" maxlength="90" value="${b.dataset.note}" placeholder="e.g. OEM spec, manual 4.2">
+    <button class="sv">Save</button> <button class="cl">Remove range</button> <button class="cx">Cancel</button>
+    <span class="note"> Leave min or max empty for no limit on that side.</span></td>`;
+  tr.after(ed);
+  const send = async action => {
+    const body = new URLSearchParams({ key, min: ed.querySelector('.mn').value.trim(), max: ed.querySelector('.mx').value.trim(),
+                                       note: ed.querySelector('.n').value.trim(), action });
+    const r = await fetch('/api/limits', { method: 'POST', body, headers: { 'X-Interceptor': '1' } });
+    if (r.status === 401) { location.href = '/login'; return; }
+    editing = null; setTimeout(renderExpect, 600);
+  };
+  ed.querySelector('.sv').onclick = () => send('set');
+  ed.querySelector('.cl').onclick = () => send('clear');
+  ed.querySelector('.cx').onclick = () => { editing = null; renderExpect(); };
+}
+
 async function tick() {
   if (tab !== 'overview') { try { renderStatus(await get('status')); const al = await get('alerts'); renderAlerts(al); } catch (e) {} }
+  if (tab === 'expect') { try { await renderExpect(); } catch (e) {} return; }
   if (tab === 'faults') { try { renderFaults(await get('alerts')); } catch (e) {} return; }
   if (tab === 'map') { try { $('mapview').textContent = await get('map'); } catch (e) {} return; }
   if (tab === 'metersTab') { try { $('meterview').textContent = await get('meters'); } catch (e) {} return; }
