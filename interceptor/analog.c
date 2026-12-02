@@ -2,6 +2,7 @@
 #include "points.h"
 #include "io_map.h"
 #include "limits.h"
+#include "report.h"
 #include <math.h>
 #include <string.h>
 
@@ -70,7 +71,21 @@ static void sample(int k, double v)
     struct metric *m = &M[k];
     m->last = v;
     m->samples++;
-    if (!teaching && m->dir != NO_ALERT) spec_check(m, v);
+    if (!teaching && m->dir != NO_ALERT) {
+        spec_check(m, v);
+        char key[64];
+        double mn = NAN, mx = NAN, lo = NAN, hi = NAN;
+        const char *note;
+        snprintf(key, sizeof key, "metric:%s", m->name);
+        limits_get(key, &mn, &mx, &note);
+        if (m->have_base) {
+            double band = 3 * m->base_sd, fl = m->warn_pct * fabs(m->base_mean);
+            if (band < fl) band = fl;
+            if (m->dir != BAD_HIGH) lo = m->base_mean - band;
+            if (m->dir != BAD_LOW)  hi = m->base_mean + band;
+        }
+        report_row(key, m->meaning, m->unit, v, m->have_base ? m->base_mean : NAN, lo, hi, mn, mx);
+    }
     if (teaching || !m->have_base) {
         m->sum += v; m->sum2 += v * v; m->n++;
         if (!teaching && m->n >= BASE_N) {

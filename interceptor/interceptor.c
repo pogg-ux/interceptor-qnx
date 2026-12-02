@@ -63,6 +63,7 @@
 #include "slog.h"
 #include "auth.h"
 #include "limits.h"
+#include "report.h"
 
 #define MAX_PAIRS 8
 #define BUF_SIZE  4096
@@ -290,6 +291,8 @@ static void build_views(void)
     sb_printf(&b, "  alerts          %lu\n", rules_alert_count());
     sb_printf(&b, "  teach mode      %s   (map: %s)\n", teach_active() ? "LEARNING" : "off", teach_save_path());
     sb_printf(&b, "  black box       %lu freezes, last %s\n", blackbox_count(), blackbox_last());
+    sb_printf(&b, "  reports         to Jira every %s (monthly always); outbox %lu in %s/outbox\n",
+              report_every(), report_outbox_seq(), report_dir());
     if (n > 0) { ev_format(&recent[n - 1], line, sizeof line); sb_printf(&b, "  last event      %s\n", line); }
     sb_printf(&b, "  /dev            %s\n", resmgr_msg);
     views_set(VIEW_STATUS, b.p, b.len);
@@ -398,6 +401,8 @@ static int open_udp(int port)
 #define WEBPASS_QNX   "/data/home/qnxuser/interceptor_webpass"
 #define LIMITS_QNX    "/data/home/qnxuser/interceptor_limits.conf"
 #define LIMITS_OTHER  "./interceptor_limits.conf"
+#define REPORTS_QNX   "/data/home/qnxuser/reports"
+#define REPORTS_OTHER "./reports"
 #define WEBPASS_OTHER "./interceptor_webpass"
 
 int main(int argc, char **argv)
@@ -434,6 +439,7 @@ int main(int argc, char **argv)
     meters_load();
     blackbox_init(on_qnx_disk ? BLACKBOX_QNX : BLACKBOX_OTHER);
     limits_init(on_qnx_disk ? LIMITS_QNX : LIMITS_OTHER);
+    report_init(on_qnx_disk ? REPORTS_QNX : REPORTS_OTHER);
     int nlim = limits_load();
 
     int ls = open_listen(listen_port);
@@ -452,6 +458,12 @@ int main(int argc, char **argv)
          PRIO_PASSTHROUGH, PRIO_RESMGR, PRIO_BLACKBOX, PRIO_WEB, prio_ok ? "" : " - could not set (run as root)");
     note("Also written to %s and %s", LIVE_PATH, EVENTS_PATH);
     note("builder's ranges: %d loaded from %s", nlim, limits_path());
+    {
+        time_t t = time(NULL); struct tm tm; char tz[64];
+        localtime_r(&t, &tm);
+        strftime(tz, sizeof tz, "%Y-%m-%d %H:%M %Z", &tm);
+        note("reports: daily files in %s (local time now %s)", report_dir(), tz);
+    }
     int loaded = teach_load();
     if (loaded >= 0) note("Taught map loaded: %d motion baselines from %s", loaded, teach_save_path());
     else note("No taught map yet (%s): baselines will come from the first cycles", teach_save_path());
@@ -467,7 +479,7 @@ int main(int argc, char **argv)
         fflush(stdout);
     }
 
-    long long last_live_ms = 0, last_recent_reset_ms = 0;
+    long long last_live_ms = 0, last_recent_reset_ms = 0, last_report_ms = 0;
     char buf[BUF_SIZE + 1];
 
     while (running) {
@@ -538,7 +550,10 @@ int main(int argc, char **argv)
         long long now_ms = (long long)(ev_since_start_ns() / 1000000ULL);
         char cmd[128];
         while (views_pop_cmd(cmd, sizeof cmd)) {
-            if (cmd[0] == '\x01') {                   /* from the logged-in technician page */
+            if (cmd[0] == '\x01' && !strncmp(cmd + 1, "report-every ", 13)) {
+                note(report_set_every(cmd + 14) == 0 ? "reports to Jira: every %s (monthly always)" : "bad report setting: %s", cmd + 14);
+                last_report_ms = 0;
+            } else if (cmd[0] == '\x01') {            /* from the logged-in technician page */
                 char msg[120];
                 limits_command(cmd + 1, msg, sizeof msg);
                 note("%s", msg);
@@ -552,6 +567,14 @@ int main(int argc, char **argv)
         mapper_tick(ev_since_start_ns());
         rules_tick(ev_since_start_ns());
         meters_tick(ev_since_start_ns());
+        report_tick();
+        if (now_ms - last_report_ms >= 60000 || last_report_ms == 0) {   /* reports: once a minute */
+            static char rb[VIEW_MAX];
+            last_report_ms = now_ms;
+            views_set(VIEW_REPORT_DAY, rb, report_build("day", rb, sizeof rb));
+            views_set(VIEW_REPORT_WEEK, rb, report_build("week", rb, sizeof rb));
+            views_set(VIEW_REPORT_MONTH, rb, report_build("month", rb, sizeof rb));
+        }
         if (now_ms - last_live_ms >= 250) { last_live_ms = now_ms; build_views(); }
         if (now_ms - last_recent_reset_ms >= 5000) { last_recent_reset_ms = now_ms; fwd_max_recent_ns = 0; }
     }
@@ -561,6 +584,7 @@ int main(int argc, char **argv)
     close(us);
     close(cs);
     meters_save();
+    report_save();
     build_views();
     note("Interceptor stopped");
     return 0;

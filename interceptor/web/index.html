@@ -64,6 +64,23 @@
   .fault.warn { border-left-color:var(--warn); } .fault.warn h3 { color:var(--warn); }
   .sev { font-size:11px; font-weight:700; padding:1px 7px; border-radius:9px; margin-right:6px; }
   .sev.F { background:#3b1715; color:var(--alert); } .sev.W { background:#3a2e12; color:var(--warn); }
+  .rbar { display:flex; gap:6px; margin-bottom:14px; align-items:center; flex-wrap:wrap; }
+  select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px; font:inherit; } .rbar button.on { border-color:var(--accent); color:#fff; }
+  .rhead { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0 14px; }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 14px; min-width:120px; }
+  .kpi b { display:block; font-size:22px; } .kpi span { color:var(--dim); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+  .kpi.f b { color:var(--alert); } .kpi.w b { color:var(--warn); }
+  .verdict { font-size:15px; margin:4px 0 12px; } .verdict.good { color:var(--on); } .verdict.bad { color:var(--alert); } .verdict.meh { color:var(--warn); }
+  #rtable, #ralerts { width:100%; border-collapse:collapse; font-size:13px; margin-bottom:16px; }
+  #rtable th, #ralerts th { text-align:left; color:var(--dim); font-size:11px; letter-spacing:.08em; text-transform:uppercase; padding:6px 8px; border-bottom:1px solid var(--line); }
+  #rtable td, #ralerts td { padding:6px 8px; border-bottom:1px solid var(--line); } #rtable td.num { text-align:right; white-space:nowrap; }
+  .p-spec_peaks { background:#3b1715; color:#ff9a8f; }
+  @media print {
+    body { background:#fff; color:#000; } header, nav#tabs, .rbar, footer, .tab:not(#reports) { display:none !important; }
+    #reports { display:block !important; } .kpi { border-color:#999; background:#fff; }
+    #rtable th, #ralerts th, .note, .kpi span { color:#444; } .pill { border:1px solid #888; background:#fff !important; color:#000 !important; }
+    .kpi.f b, .kpi.w b { color:#000; }
+  }
   footer { color:var(--dim); padding:4px 18px 16px; font-size:12px; }
   @media (max-width: 1100px) { main { grid-template-columns:1fr; } .wide { grid-column:auto; } }
 </style>
@@ -82,6 +99,7 @@
   <button data-tab="overview" class="on">Overview</button>
   <button data-tab="faults">Faults</button>
   <button data-tab="expect">Expected vs actual</button>
+  <button data-tab="reports">Reports</button>
   <button data-tab="blackbox">Black box</button>
   <button data-tab="map">Machine map</button>
   <button data-tab="metersTab">Meters</button>
@@ -102,6 +120,14 @@
   outside it is a <b class="fl">FAULT</b>; drifting from the learned normal while still in range is a <b class="wl">WARNING</b>.</p>
   <table id="exptable"><thead><tr><th>Motion / measurement</th><th>Expected</th><th>Normal band (Teach)</th>
   <th>Builder's range</th><th>Last</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+</div>
+<div id="reports" class="tab">
+  <div class="rbar"><button data-p="day" class="on">Daily</button><button data-p="week">Weekly</button><button data-p="month">Monthly</button>
+    <span style="margin-left:auto" class="note">Send finished reports to Jira:</span>
+    <select id="revery"><option value="day">every day</option><option value="week">every week</option><option value="month">every month</option></select>
+    <span class="note">(monthly always)</span>
+    <button id="rprint">Print</button></div>
+  <div id="report"></div>
 </div>
 <div id="blackbox" class="tab">
   <p class="hint">Every alert froze the last 60 seconds of the timeline and the I/O state at that moment. Pick one.</p>
@@ -194,6 +220,7 @@ document.querySelectorAll('nav#tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.id === b.dataset.tab));
   tab = b.dataset.tab;
   if (tab === 'blackbox') loadBlackbox();
+  if (tab === 'reports') renderReport();
   tick();
 });
 let lastAlertText = '';
@@ -215,6 +242,8 @@ function esc(s) { return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'
 
 function renderStatus(t) {
   const m = (re) => (t.match(re) || [,'?'])[1];
+  const ev = m(/to Jira every (day|week|month)/);
+  if (ev !== '?' && document.activeElement !== $('revery')) $('revery').value = ev;
   const links = m(/PLC links\s+(\d+) open/);
   $('link').textContent = links === '1' ? 'connected' : links + ' open';
   $('linkdot').className = 'dot ' + (links !== '0' && links !== '?' ? 'ok' : 'bad');
@@ -345,7 +374,56 @@ function openEdit(b) {
   ed.querySelector('.cx').onclick = () => { editing = null; renderExpect(); };
 }
 
+let rperiod = 'day';
+document.querySelectorAll('.rbar button[data-p]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.rbar button[data-p]').forEach(x => x.classList.toggle('on', x === b));
+  rperiod = b.dataset.p; renderReport();
+});
+$('rprint').onclick = () => window.print();
+$('revery').onchange = async () => {
+  const r = await fetch('/api/settings', { method: 'POST', headers: { 'X-Interceptor': '1' }, body: new URLSearchParams({ report_every: $('revery').value }) });
+  if (r.status === 401) location.href = '/login';
+};
+const PNAME = { day: 'Daily', week: 'Weekly', month: 'Monthly' };
+const RSTAT = { ok: ['OK', 'p-ok'], drifting: ['DRIFTING', 'p-slow'], spec: ['OUT OF SPEC', 'p-spec'], spec_peaks: ['PEAKS OUT OF SPEC', 'p-spec_peaks'] };
+async function renderReport() {
+  const r = JSON.parse(await get('report?period=' + rperiod));
+  const u = r.usage || {};
+  const hrs = v => v === undefined || v === null ? '–' : (+v).toFixed(2);
+  const cnt = v => v === undefined || v === null ? '–' : Math.round(v);
+  const bad = r.rows_out_of_spec + r.rows_peaks_out_of_spec;
+  const verdict = r.faults || bad ? ['bad', `${r.faults} fault${r.faults === 1 ? '' : 's'}${bad ? `, ${bad} item${bad === 1 ? '' : 's'} outside the builder's range` : ''}. Needs attention.`]
+                : r.warnings || r.rows_drifting ? ['meh', `In spec. ${r.warnings} warning${r.warnings === 1 ? '' : 's'}${r.rows_drifting ? `, ${r.rows_drifting} drifting from normal` : ''}: plan to look at ${r.rows_drifting === 1 || r.warnings === 1 ? 'it' : 'them'}.`]
+                : ['good', 'Everything within normal and within the builder\'s ranges.'];
+  const span = r.from === r.to ? r.to : `${r.from} to ${r.to}`;
+  let h = `<h2 style="margin:0">${PNAME[r.period]} machine report · ${span}</h2>
+    <div class="note">${r.days_with_data} day${r.days_with_data === 1 ? '' : 's'} with data · local time · read-only monitor (QNX)</div>
+    <div class="verdict ${verdict[0]}">${verdict[1]}</div>
+    <div class="rhead">
+      <div class="kpi f"><b>${r.faults}</b><span>Faults</span></div><div class="kpi w"><b>${r.warnings}</b><span>Warnings</span></div>
+      <div class="kpi"><b>${cnt(u.cycles)}</b><span>Cycles</span></div><div class="kpi"><b>${hrs(u.machine_run_hours)}</b><span>Run hours</span></div>
+      <div class="kpi"><b>${hrs(u.pump_run_hours)}</b><span>Pump hours</span></div><div class="kpi"><b>${cnt(u.estops)}</b><span>E-stops</span></div>
+    </div>`;
+  if ((r.alerts || []).length) {
+    h += `<table id="ralerts"><thead><tr><th>Severity</th><th>Alert</th><th>Meaning</th><th style="text-align:right">Times</th></tr></thead><tbody>` +
+      r.alerts.sort((a, b) => (a.severity === 'FAULT' ? 0 : 1) - (b.severity === 'FAULT' ? 0 : 1) || b.count - a.count).map(a =>
+        `<tr><td><span class="sev ${a.severity[0]}">${a.severity}</span></td><td>${esc(a.code)}</td><td class="note">${esc((FAULTS[family(a.code)] || {}).title || '')}</td><td class="num" style="text-align:right">${a.count}</td></tr>`).join('') + `</tbody></table>`;
+  }
+  const rows = (r.rows || []).slice().sort((a, b) => (a.status === 'ok') - (b.status === 'ok'));
+  h += `<table id="rtable"><thead><tr><th>Motion / measurement</th><th>Average</th><th>Min – max</th><th>Expected</th><th>Builder's range</th><th>Samples</th><th>Verdict</th></tr></thead><tbody>` +
+    (rows.length ? rows.map(x => {
+      const st = RSTAT[x.status] || RSTAT.ok;
+      const spec = x.spec_min === null && x.spec_max === null ? '<span class="note">not set</span>' : `${x.spec_min === null ? '…' : fmt(x.spec_min)} – ${x.spec_max === null ? '…' : fmt(x.spec_max)} ${x.unit}`;
+      return `<tr><td>${esc(x.label)}</td><td class="num">${fmt(x.avg, x.unit)}</td><td class="num">${fmt(x.min)} – ${fmt(x.max, x.unit)}</td>
+        <td class="num">${fmt(x.expected, x.unit)}</td><td>${spec}</td><td class="num">${x.n}</td><td><span class="pill ${st[1]}">${st[0]}</span></td></tr>`;
+    }).join('') : '<tr><td colspan="7" class="note">No data for this period yet.</td></tr>') + '</tbody></table>';
+  const usage = Object.entries(u);
+  if (usage.length) h += `<div class="note">Usage added in this period: ${usage.map(([k, v]) => `${k.replace(/_/g, ' ')} ${/hours/.test(k) ? hrs(v) : cnt(v)}`).join(' · ')}</div>`;
+  $('report').innerHTML = h;
+}
+
 async function tick() {
+  if (tab === 'reports') { try { renderStatus(await get('status')); await renderReport(); } catch (e) {} return; }
   if (tab !== 'overview') { try { renderStatus(await get('status')); const al = await get('alerts'); renderAlerts(al); } catch (e) {} }
   if (tab === 'expect') { try { await renderExpect(); } catch (e) {} return; }
   if (tab === 'faults') { try { renderFaults(await get('alerts')); } catch (e) {} return; }

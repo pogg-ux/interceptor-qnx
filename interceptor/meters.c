@@ -110,3 +110,12 @@ size_t meters_format(char *out, size_t max)
 #undef P
     return len;
 }
+
+/* For reports: every meter's current value (hours or counts). */
+int meters_values(const char **names, double *values, int max)
+{
+    int n = 0;
+    for (int i = 0; i < NH && n < max; i++, n++) { names[n] = H[i].name; values[n] = H[i].s / 3600.0; }
+    for (int i = 0; i < NC && n < max; i++, n++) { names[n] = C[i].name; values[n] = (double)C[i].n; }
+    return n;
+}

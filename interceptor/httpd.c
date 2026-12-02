@@ -6,7 +6,9 @@
  *   GET  /api/<view>          any /dev/interceptor view as text
  *   GET  /api/blackbox        list of black-box files
  *   GET  /api/blackbox/<file> one black-box file
+ *   GET  /api/report?period=day|week|month   machine report (JSON)
  *   POST /api/limits          set/clear a builder's acceptable range (login)
+ *   POST /api/settings        how often reports go to Jira: day|week|month (login)
  * Nothing here can change the machine. The only things a logged-in tech can
  * change are the Interceptor's own acceptable-range settings.
  */
@@ -16,6 +18,7 @@
 #include "prio.h"
 #include "auth.h"
 #include "blackbox.h"
+#include "report.h"
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
@@ -30,7 +33,7 @@
 #include <sys/time.h>
 
 static int ls = -1;
-static char body[VIEW_MAX];
+static char body[VIEW_MAX];   /* web thread only */
 
 static void send_all(int fd, const void *p, size_t n)
 {
@@ -213,6 +216,22 @@ static void handle(int fd)
         redirect(fd, "/login", "Set-Cookie: icpt_session=; Path=/; Max-Age=0\r\n");
         return;
     }
+    if (!strcmp(method, "POST") && !strcmp(path, "/api/settings")) {
+        /* Owner setting: how often finished reports go to Jira (monthly is the minimum). */
+        if (!auth_session_ok(cookie)) { reply(fd, 401, "text/plain", "login required\n", 15); return; }
+        const char *xr = header(req, "X-Interceptor");
+        if (!xr || strncmp(xr, "1", 1)) { reply(fd, 400, "text/plain", "bad request\n", 12); return; }
+        const char *b = strstr(req, "\r\n\r\n");
+        const char *p = b ? strstr(b + 4, "report_every=") : NULL;
+        char v[16] = "";
+        if (p) url_decode(p + 13, v, sizeof v);
+        if (strcmp(v, "day") && strcmp(v, "week") && strcmp(v, "month")) { reply(fd, 400, "text/plain", "bad request\n", 12); return; }
+        char cmd[40];
+        snprintf(cmd, sizeof cmd, "\x01report-every %s", v);
+        views_push_cmd(cmd);
+        reply(fd, 200, "text/plain", "ok\n", 3);
+        return;
+    }
     if (!strcmp(method, "POST") && !strcmp(path, "/api/limits")) {
         /* The only setting a technician can change: the builder's acceptable
          * ranges, stored by the Interceptor. Never anything on the machine. */
@@ -249,6 +268,14 @@ static void handle(int fd)
     if (!auth_session_ok(cookie)) {
         if (!strncmp(path, "/api/", 5)) reply(fd, 401, "text/plain", "login required\n", 15);
         else redirect(fd, "/login", NULL);
+        return;
+    }
+    if (!strncmp(path, "/api/report", 11)) {
+        const char *q = strstr(path, "period=");
+        enum view_id v = !q ? VIEW_REPORT_DAY : !strncmp(q + 7, "month", 5) ? VIEW_REPORT_MONTH
+                       : !strncmp(q + 7, "week", 4) ? VIEW_REPORT_WEEK : VIEW_REPORT_DAY;
+        size_t len = views_get(v, body, sizeof body);     /* built by the main loop once a minute */
+        reply(fd, 200, "application/json", body, len);
         return;
     }
     if (!strcmp(path, "/api/blackbox")) { blackbox_list(fd); return; }

@@ -1,5 +1,5 @@
 """
-uplink: sends the Interceptor's alerts and usage meters to the Forge app
+uplink: sends the Interceptor's alerts, usage meters and finished reports to the Forge app
 (Interceptor for Jira), which turns them into Jira work orders.
 
 The Interceptor on QNX publishes its views as files under /dev/interceptor
@@ -28,6 +28,8 @@ from datetime import datetime, timezone
 ap = argparse.ArgumentParser()
 ap.add_argument("--qnx", default=os.environ.get("QNX_IP", "192.168.122.158"))
 ap.add_argument("--config", default=os.path.expanduser("~/.config/interceptor/uplink.env"))
+ap.add_argument("--reports-dir", default="/data/home/qnxuser/reports/outbox", help="finished reports on the QNX side")
+ap.add_argument("--state", default=os.path.expanduser("~/.config/interceptor/uplink.state"), help="remembers the last report sent")
 ap.add_argument("--meters-every", type=float, default=900, help="seconds between meter snapshots")
 ap.add_argument("--send-existing", action="store_true", help="also send alerts that were already there at start")
 ap.add_argument("--once-test", action="store_true", help="send one test alert to check the connection, then exit")
@@ -62,7 +64,41 @@ def view(name):
     return r.stdout
 
 
+def ssh(cmd):
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "qnxuser@" + args.qnx, cmd],
+                       capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        raise OSError(r.stderr.strip() or "ssh failed")
+    return r.stdout
+
+
+def sent_seq():
+    try:
+        return int(open(args.state).read().split()[0])
+    except Exception:
+        return 0
+
+
+def mark_sent(seq):
+    os.makedirs(os.path.dirname(args.state), exist_ok=True)
+    with open(args.state, "w") as f:
+        f.write("%d\n" % seq)
+
+
+def new_reports(queued):
+    """Finished day/week/month reports the Interceptor left in its outbox, oldest first."""
+    out = []
+    for name in sorted(ssh("ls %s 2>/dev/null" % args.reports_dir).split()):
+        m = re.match(r"^(\d{6})_(day|week|month)\.json$", name)
+        if not m or int(m.group(1)) <= max(sent_seq(), queued):
+            continue
+        rep = json.loads(ssh("cat %s/%s" % (args.reports_dir, name)))
+        out.append((int(m.group(1)), rep))
+    return out
+
+
 def post(msg):
+    msg = {k: v for k, v in msg.items() if not k.startswith("_")}
     data = json.dumps(msg).encode()
     req = urllib.request.Request(FORGE_URL, data=data, method="POST", headers={
         "Content-Type": "application/json", "x-interceptor-token": TOKEN})
@@ -114,7 +150,9 @@ def send_queue():
             print("  ! Forge not reachable (%s); will retry, %d waiting" % (e, len(queue)), flush=True)
             return
         print("  -> Forge %s %s %s" % (status, msg["kind"], msg.get("alert", {}).get("code", "")), flush=True)
-        queue.pop(0)
+        done = queue.pop(0)
+        if "_seq" in done:
+            mark_sent(done["_seq"])
 
 
 if args.once_test:
@@ -127,6 +165,8 @@ if args.once_test:
 print("uplink: %s -> Forge (machine %s)" % (BASE, MACHINE), flush=True)
 last_total = None
 last_meters = 0.0
+last_reports = 0.0
+queued_seq = 0
 while True:
     try:
         total, items = parse_alerts(view("alerts"))
@@ -149,5 +189,16 @@ while True:
             last_meters = time.time()
     except Exception as e:
         print("  ! Interceptor not reachable (%s)" % e, flush=True)
+    if time.time() - last_reports >= 60:              # finished day/week/month reports
+        last_reports = time.time()
+        try:
+            for seq, rep in new_reports(queued_seq):
+                queue.append({"v": 1, "machine": MACHINE, "kind": "report", "sent_at": now_iso(),
+                              "report": rep, "_seq": seq})
+                queued_seq = seq
+                print("  report %s %s..%s: %d faults, %d warnings" % (rep.get("period"), rep.get("from"), rep.get("to"),
+                      rep.get("faults", 0), rep.get("warnings", 0)), flush=True)
+        except Exception as e:
+            print("  ! reports not readable (%s)" % e, flush=True)
     send_queue()
     time.sleep(2)

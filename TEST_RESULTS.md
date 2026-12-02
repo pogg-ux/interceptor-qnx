@@ -44,6 +44,14 @@ QNX thread priorities (SCHED_RR): passthrough 28, resource manager 16, black box
 5. Black box files overwrote each other across restarts; now timestamped.
 6. Demo recovery after an E-stop (cold boot to IDLE, homing) made scriptable and verified from the PLC's state.
 
+## Machine reports (tested on Linux with the same code; QNX run pending)
+- Owner setting (technician page, login + request header): day/week/month accepted; no login 401, missing header 400, bad value 400.
+- Day rollover (clock pushed past local midnight): day file closed, `outbox/000001_day.json` written with 1 fault (builder's range) and 1 warning (learned timing), 19 readings.
+- Week (setting "week", clock pushed to Monday 2026-12-07): last Monday-Sunday report written. Month (clock pushed to 2027-01-01): December report written even with the setting on week (monthly always).
+- Uplink: sent both finished reports once, remembered the last one sent, sent nothing again on restart.
+- Forge app: report issue created, retry ignored, trend kept per machine; 4 reports in a row show "+30% over 4 reports" and a sparkline (15 tests pass).
+
 ## Not yet tested on the real setup
 - F10 coil, F16 seal bypass, F18 filter (tested in the simulator only)
+- Machine reports, technician page, slogger2 on QNX itself
 - Desktop pop-up notifications (blocked by Windows/Chrome settings on this PC; dashboard alerts work)

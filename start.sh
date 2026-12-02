@@ -96,7 +96,7 @@ bash "$REPO/interceptor/deploy.sh" | tail -1
 say "3/5 Starting the Interceptor on QNX (as root, so it can create /dev/interceptor)"
 tmux send-keys -t $S:0.0 "" Enter
 sleep 1
-tmux send-keys -t $S:0.0 "/data/home/qnxuser/interceptor" Enter
+tmux send-keys -t $S:0.0 "TZ=CST6CDT,M3.2.0,M11.1.0 /data/home/qnxuser/interceptor" Enter
 sleep 2
 
 say "4/5 Starting OpenPLC + simulator (taps go to QNX)"

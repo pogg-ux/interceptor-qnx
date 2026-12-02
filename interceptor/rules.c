@@ -5,6 +5,7 @@
 #include "analog.h"
 #include "limits.h"
 #include "teach.h"
+#include "report.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -42,6 +43,7 @@ static void raise_alert(const char *code, const char *fmt, ...)
     vsnprintf(body, sizeof body, fmt, ap);
     va_end(ap);
     snprintf(a->text, sizeof a->text, "[%s] %s", rules_severity(code), body);
+    report_alert(code, rules_severity(code));
     ev_alert(code, a->text);
     blackbox_freeze(code, a->text);
 }
@@ -105,7 +107,18 @@ static void timing_sample(const struct map_sample *s)
                         s->out, onoff(s->out_v), s->res, onoff(s->res_v), s->ms, a, b, note[0] ? ": " : "", note);
         }
         if (!out) c->spec_active = 0;
-    } else c->spec_active = 0;
+    } else { c->spec_active = 0; mn = mx = NAN; }
+
+    if (!teaching) {                      /* daily/weekly/monthly report */
+        char label[140];
+        const char *lo = teach_label(s->out), *lr = teach_label(s->res);
+        snprintf(label, sizeof label, "%s %s -> %s %s", lo ? lo : s->out, onoff(s->out_v), lr ? lr : s->res, onoff(s->res_v));
+        double sp = c->base_sd;
+        if (sp < 5.0) sp = 5.0;
+        if (sp < 0.02 * c->base_mean) sp = 0.02 * c->base_mean;
+        report_row(key, label, "ms", s->ms, c->have_base ? c->base_mean : NAN, NAN,
+                   c->have_base ? c->base_mean + RULE_WARN_SIGMA * sp : NAN, mn, mx);
+    }
 
     if (!c->have_base) {                      /* learning the baseline */
         c->learn[c->nlearn++] = s->ms;

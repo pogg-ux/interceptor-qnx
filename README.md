@@ -38,6 +38,9 @@ The same Interceptor, with no code changes, applies to industrial saws, injectio
 | F8 dead eject solenoid | output ON but the extended switch never came: shows which link broke |
 | F10 / F16 / F18 | coil current low / oil per stroke high (seal bypass) / filter ΔP rising |
 
+### Machine reports
+Every day the Interceptor writes a short report (`/data/home/qnxuser/reports/`): each reading's average against what it learned and the builder's range, plus the faults, warnings and usage. The technician page shows today, this week and this month. Finished reports go to Jira: monthly always, weekly or daily if the owner picks it on the Reports tab. In Jira each report lists changes over time with a sparkline and the trend data for charts.
+
 ## How it uses QNX 8.0 (where to look)
 | QNX feature | File | Function(s) | What for |
 |---|---|---|---|

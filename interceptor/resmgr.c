@@ -10,6 +10,7 @@
  *                             echo start > /dev/interceptor/teach
  *   /dev/interceptor/meters   usage meters (pump hours, cycles, strokes...)
  *   /dev/interceptor/expect.json  expected vs actual for every motion and measurement
+ *   /dev/interceptor/report.day|week|month  machine reports (JSON), rebuilt every minute
  * Any QNX tool can read them:  cat /dev/interceptor/status
  *
  * Runs in its own thread with a standard dispatch loop, so a slow reader can
@@ -139,7 +140,7 @@ int resmgr_start(char *why, size_t why_len)
         snprintf(why, why_len, "pthread_create failed");
         return -1;
     }
-    snprintf(why, why_len, "/dev/interceptor/{live,events,status,map,map.json,alerts,teach,meters,expect.json} ready");
+    snprintf(why, why_len, "/dev/interceptor/{live,events,status,map,map.json,alerts,teach,meters,expect.json,report.*} ready");
     return 0;
 }
 #endif
