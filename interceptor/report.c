@@ -19,7 +19,18 @@ struct day {
     struct row r[ROWS]; int nr;
     struct alert a[ALERTS]; int na;
     char mname[METERS][32]; double mstart[METERS], mend[METERS]; int nm;
+    int st_runs; char st_last[6], st_worst[6], st_failed[160];   /* self-tests that day */
 };
+
+/* Shift handover: what happened this shift and last shift. */
+struct shift {
+    time_t start, end;
+    char mname[METERS][32]; double mstart[METERS], mend[METERS]; int nm;
+    struct alert a[ALERTS]; int na;
+    char st_last[6];
+};
+static struct shift sh_cur, sh_prev;
+static int shift_hours[4] = { 6, 14, 22, -1 };
 
 static char dir[200];
 static struct day cur;
@@ -41,6 +52,9 @@ const char *report_dir(void) { return dir; }
 
 unsigned long report_outbox_seq(void) { return outbox_seq; }
 static size_t build_range(const char *period, time_t end, int days, char *out, size_t max);
+static void shift_load(void);
+static void shift_tick(time_t now);
+static void shift_save(void);
 
 static void today(char *out, size_t n, time_t t)
 {
@@ -83,6 +97,10 @@ static int load(const char *date, struct day *d)
                 for (char *c = a->code; *c; c++) if (*c == '_') *c = ' ';
                 d->na++;
             }
+        } else if (!strncmp(line, "selftest ", 9)) {
+            char f[160] = "";
+            if (sscanf(line + 9, "%d %5s %5s %159[^\n]", &d->st_runs, d->st_last, d->st_worst, f) >= 3)
+                snprintf(d->st_failed, sizeof d->st_failed, "%s", strcmp(f, "-") ? f : "");
         } else if (!strncmp(line, "row ", 4) && d->nr < ROWS) {
             struct row *r = &d->r[d->nr];
             int used = 0;
@@ -121,6 +139,7 @@ void report_save(void)
         for (char *x = c; *x; x++) if (*x == ' ') *x = '_';
         fprintf(f, "alert %s %s %lu\n", cur.a[k].sev, c, cur.a[k].n);
     }
+    if (cur.st_runs) fprintf(f, "selftest %d %s %s %s\n", cur.st_runs, cur.st_last, cur.st_worst, cur.st_failed[0] ? cur.st_failed : "-");
     for (int k = 0; k < cur.nr; k++) {
         const struct row *r = &cur.r[k];
         fprintf(f, "row %s %s %lu %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %s\n", r->key, r->unit[0] ? r->unit : "_",
@@ -150,6 +169,9 @@ static void settings_save(void)
     FILE *f = fopen(p, "w");
     if (!f) return;
     fprintf(f, "# How often finished reports go to Jira: day | week | month (monthly always happens)\nreport_every %s\noutbox_seq %lu\n", every, outbox_seq);
+    fprintf(f, "# Shift start hours (local, up to 4) for the shift handover\nshifts");
+    for (int i = 0; i < 4 && shift_hours[i] >= 0; i++) fprintf(f, " %d", shift_hours[i]);
+    fprintf(f, "\n");
     fclose(f);
 }
 
@@ -170,9 +192,142 @@ void report_init(const char *d)
             if (sscanf(line, "report_every %7s", v) == 1 && (!strcmp(v, "day") || !strcmp(v, "week") || !strcmp(v, "month")))
                 snprintf(every, sizeof every, "%s", v);
             sscanf(line, "outbox_seq %lu", &outbox_seq);
+            int h[4] = { -1, -1, -1, -1 };
+            if (sscanf(line, "shifts %d %d %d %d", &h[0], &h[1], &h[2], &h[3]) >= 1)
+                for (int i = 0; i < 4; i++) shift_hours[i] = (h[i] >= 0 && h[i] < 24) ? h[i] : -1;
         }
         fclose(f);
     }
+    shift_load();
+}
+
+
+/* ----------------------------------------------------------------- shifts */
+/* Start of the shift that contains t (latest shift hour at or before t). */
+static time_t shift_start_for(time_t t)
+{
+    time_t best = 0;
+    for (int back = 0; back < 2; back++) {
+        struct tm tm;
+        time_t day = t - back * 86400;
+        localtime_r(&day, &tm);
+        for (int i = 0; i < 4 && shift_hours[i] >= 0; i++) {
+            tm.tm_hour = shift_hours[i]; tm.tm_min = 0; tm.tm_sec = 0; tm.tm_isdst = -1;
+            time_t c = mktime(&tm);
+            if (c <= t && c > best) best = c;
+        }
+    }
+    return best;
+}
+
+static void shift_meters(struct shift *x, int end)
+{
+    double v[METERS]; char names[METERS][32]; int n;
+    meters_now(v, &n, names);
+    if (!end) { x->nm = n; for (int i = 0; i < n; i++) { snprintf(x->mname[i], 32, "%s", names[i]); x->mstart[i] = x->mend[i] = v[i]; } }
+    else for (int i = 0; i < n; i++) for (int k = 0; k < x->nm; k++) if (!strcmp(x->mname[k], names[i])) x->mend[k] = v[i];
+}
+
+static void shift_save_one(FILE *f, const char *tag, const struct shift *x)
+{
+    fprintf(f, "%s %ld %ld %s\n", tag, (long)x->start, (long)x->end, x->st_last[0] ? x->st_last : "-");
+    for (int k = 0; k < x->nm; k++) fprintf(f, "%s_meter %s %.6f %.6f\n", tag, x->mname[k], x->mstart[k], x->mend[k]);
+    for (int k = 0; k < x->na; k++) {
+        char c[24]; snprintf(c, sizeof c, "%s", x->a[k].code);
+        for (char *q = c; *q; q++) if (*q == ' ') *q = '_';
+        fprintf(f, "%s_alert %s %s %lu\n", tag, x->a[k].sev, c, x->a[k].n);
+    }
+}
+
+static void shift_save(void)
+{
+    char p[256], tmp[264];
+    snprintf(p, sizeof p, "%s/shift.txt", dir);
+    snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    shift_save_one(f, "cur", &sh_cur);
+    if (sh_prev.start) shift_save_one(f, "prev", &sh_prev);
+    fclose(f);
+    rename(tmp, p);
+}
+
+static void shift_load(void)
+{
+    char p[256], line[256];
+    snprintf(p, sizeof p, "%s/shift.txt", dir);
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        struct shift *x = !strncmp(line, "cur", 3) ? &sh_cur : !strncmp(line, "prev", 4) ? &sh_prev : NULL;
+        if (!x) continue;
+        const char *r = strchr(line, ' ');
+        if (!r) continue;
+        r++;
+        long a, b; char st[8];
+        if (strstr(line, "_meter ") && x->nm < METERS) {
+            if (sscanf(r, "%31s %lf %lf", x->mname[x->nm], &x->mstart[x->nm], &x->mend[x->nm]) == 3) x->nm++;
+        } else if (strstr(line, "_alert ") && x->na < ALERTS) {
+            struct alert *al = &x->a[x->na];
+            if (sscanf(r, "%7s %23s %lu", al->sev, al->code, &al->n) == 3) {
+                for (char *q = al->code; *q; q++) if (*q == '_') *q = ' ';
+                x->na++;
+            }
+        } else if (sscanf(r, "%ld %ld %7s", &a, &b, st) == 3) {
+            x->start = a; x->end = b;
+            snprintf(x->st_last, sizeof x->st_last, "%s", strcmp(st, "-") ? st : "");
+        }
+    }
+    fclose(f);
+}
+
+static void shift_tick(time_t now)
+{
+    time_t s = shift_start_for(now);
+    if (s == sh_cur.start) { shift_meters(&sh_cur, 1); return; }
+    if (sh_cur.start) {                            /* shift change: this one becomes "last shift" */
+        shift_meters(&sh_cur, 1);
+        sh_cur.end = s;
+        sh_prev = sh_cur;
+        if (sh_prev.start < s - 86400) sh_prev.start = 0;   /* stale (Interceptor was off) */
+    }
+    memset(&sh_cur, 0, sizeof sh_cur);
+    sh_cur.start = s;
+    snprintf(sh_cur.st_last, sizeof sh_cur.st_last, "%s", sh_prev.st_last);
+    shift_meters(&sh_cur, 0);
+    shift_save();
+}
+
+static size_t shift_json_one(char *out, size_t max, const struct shift *x, time_t end)
+{
+    size_t l = 0;
+    char a[16], b[16];
+    struct tm tm;
+    localtime_r(&x->start, &tm); strftime(a, sizeof a, "%a %H:%M", &tm);
+    localtime_r(&end, &tm); strftime(b, sizeof b, "%H:%M", &tm);
+    unsigned long fa = 0, wa = 0;
+    for (int i = 0; i < x->na; i++) { if (!strcmp(x->a[i].sev, "FAULT")) fa += x->a[i].n; else wa += x->a[i].n; }
+    l += snprintf(out + l, max - l, "{\"from\":\"%s\",\"to\":\"%s\",\"faults\":%lu,\"warnings\":%lu,\"selftest\":\"%s\",\"usage\":{",
+                  a, b, fa, wa, x->st_last);
+    for (int k = 0; k < x->nm && l < max; k++)
+        l += snprintf(out + l, max - l, "%s\"%s\":%.2f", k ? "," : "", x->mname[k], x->mend[k] - x->mstart[k]);
+    l += snprintf(out + l, max - l, "},\"alerts\":[");
+    for (int k = 0; k < x->na && l < max; k++)
+        l += snprintf(out + l, max - l, "%s{\"code\":\"%s\",\"severity\":\"%s\",\"count\":%lu}", k ? "," : "", x->a[k].code, x->a[k].sev, x->a[k].n);
+    l += snprintf(out + l, max - l, "]}");
+    return l < max ? l : max - 1;
+}
+
+size_t report_shift_json(char *out, size_t max)
+{
+    size_t l = 0;
+    l += snprintf(out, max, "{\"now\":");
+    l += shift_json_one(out + l, max - l, &sh_cur, time(NULL));
+    l += snprintf(out + l, max - l, ",\"last\":");
+    if (sh_prev.start) l += shift_json_one(out + l, max - l, &sh_prev, sh_prev.end);
+    else l += snprintf(out + l, max - l, "null");
+    l += snprintf(out + l, max - l, "}");
+    return l < max ? l : max - 1;
 }
 
 const char *report_every(void) { return every; }
@@ -226,7 +381,7 @@ void report_tick(void)
         start_day(d);
         if (rollover) { report_save(); finished_periods(now); }
     }
-    if (now - last_save >= 60 || now < last_save) { last_save = now; report_save(); }
+    if (now - last_save >= 60 || now < last_save || !sh_cur.start) { last_save = now; report_save(); shift_tick(now); shift_save(); }
 }
 
 void report_row(const char *key, const char *label, const char *unit, double value,
@@ -250,8 +405,33 @@ void report_row(const char *key, const char *label, const char *unit, double val
     r->expected = expected; r->lo = lo; r->hi = hi; r->smin = smin; r->smax = smax;
 }
 
+static void alert_add(struct alert *a, int *na, const char *code, const char *sev)
+{
+    for (int i = 0; i < *na; i++)
+        if (!strcmp(a[i].code, code) && !strcmp(a[i].sev, sev)) { a[i].n++; return; }
+    if (*na >= ALERTS) return;
+    snprintf(a[*na].code, sizeof a[0].code, "%s", code);
+    snprintf(a[*na].sev, sizeof a[0].sev, "%s", sev);
+    a[(*na)++].n = 1;
+}
+
+static int sev_rank(const char *s) { return !strcmp(s, "FAIL") ? 2 : !strcmp(s, "WARN") ? 1 : 0; }
+
+void report_selftest(const char *overall, const char *failed)
+{
+    if (!cur.date[0]) return;
+    cur.st_runs++;
+    snprintf(cur.st_last, sizeof cur.st_last, "%s", overall);
+    if (cur.st_runs == 1 || sev_rank(overall) >= sev_rank(cur.st_worst)) {
+        snprintf(cur.st_worst, sizeof cur.st_worst, "%s", overall);
+        snprintf(cur.st_failed, sizeof cur.st_failed, "%s", failed);
+    }
+    snprintf(sh_cur.st_last, sizeof sh_cur.st_last, "%s", overall);
+}
+
 void report_alert(const char *code, const char *sev)
 {
+    alert_add(sh_cur.a, &sh_cur.na, code, sev);
     if (!cur.date[0]) return;
     for (int i = 0; i < cur.na; i++)
         if (!strcmp(cur.a[i].code, code) && !strcmp(cur.a[i].sev, sev)) { cur.a[i].n++; return; }
@@ -284,7 +464,8 @@ static size_t build_range(const char *period, time_t end, int days, char *out, s
     static struct alert A[ALERTS]; int na = 0;
     char un[METERS][32]; double use[METERS]; int nu = 0;
     char from[16] = "", to[16] = "";
-    int have = 0;
+    int have = 0, st_runs = 0;
+    char st_last[6] = "", st_worst[6] = "", st_failed[160] = "";
     for (int k = days - 1; k >= 0; k--) {
         char date[16];
         today(date, sizeof date, end - (time_t)k * 86400);
@@ -292,6 +473,14 @@ static size_t build_range(const char *period, time_t end, int days, char *out, s
         if (k == 0) snprintf(to, sizeof to, "%s", date);
         if (load(date, &d) != 0) continue;
         have++;
+        if (d.st_runs) {
+            st_runs += d.st_runs;
+            snprintf(st_last, sizeof st_last, "%s", d.st_last);
+            if (!st_worst[0] || sev_rank(d.st_worst) >= sev_rank(st_worst)) {
+                snprintf(st_worst, sizeof st_worst, "%s", d.st_worst);
+                snprintf(st_failed, sizeof st_failed, "%s", d.st_failed);
+            }
+        }
         for (int m = 0; m < d.nm; m++) {
             int i;
             for (i = 0; i < nu; i++) if (!strcmp(un[i], d.mname[m])) break;
@@ -344,7 +533,9 @@ static size_t build_range(const char *period, time_t end, int days, char *out, s
         P(",\"spec_min\":"); N(r->smin); P(",\"spec_max\":"); N(r->smax);
         P(",\"status\":\"%s\"}", st);
     }
-    P("\n],\"rows_out_of_spec\":%d,\"rows_peaks_out_of_spec\":%d,\"rows_drifting\":%d}\n", out_spec, peaks, drifting);
+    P("\n],\"selftest\":{\"runs\":%d,\"last\":\"%s\",\"worst\":\"%s\",\"failed\":\"", st_runs, st_last, st_worst);
+    jesc(out, max, &len, st_failed);
+    P("\"},\"rows_out_of_spec\":%d,\"rows_peaks_out_of_spec\":%d,\"rows_drifting\":%d}\n", out_spec, peaks, drifting);
 #undef N
 #undef P
     return len;

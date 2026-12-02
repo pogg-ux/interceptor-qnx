@@ -31,6 +31,8 @@ int checks_tick(char *msg, size_t n);
 void checks_on_event(const struct event *e);
 /* JSON for the web page: { "selftest": {...}, "walk": {...} } */
 size_t checks_json(char *out, size_t max);
+/* Relay pick-up times (JSON array) for the shift handover. */
+size_t checks_relay_json(char *out, size_t max);
 
 /* Provided by the main program: forwarding delay figures. */
 uint64_t fwd_worst_recent_ns(void);

@@ -3,7 +3,7 @@
 #include <string.h>
 
 struct views g_views = { .lock = PTHREAD_MUTEX_INITIALIZER };
-const char *const VIEW_NAMES[VIEW_N] = { "live", "events", "status", "map", "map.json", "alerts", "teach", "meters", "expect.json", "report.day", "report.week", "report.month", "checks.json" };
+const char *const VIEW_NAMES[VIEW_N] = { "live", "events", "status", "map", "map.json", "alerts", "teach", "meters", "expect.json", "report.day", "report.week", "report.month", "checks.json", "shift.json" };
 
 void views_set(enum view_id v, const char *text, size_t len)
 {

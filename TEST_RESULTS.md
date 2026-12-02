@@ -62,6 +62,10 @@ Relay pick-up times measured passively (MCR 12 ms, M1 30 ms).
 - Guard channel B made to lag 0.5 s: walk test flagged the guard pair "TOO SLOW" (worst 506 ms); E-stop pair 0 ms.
 - No login 401, unknown action 400. Results saved to checks/selftest_*.txt and checks/walk_*.txt.
 
+## Automatic self-test and shift handover (Linux, same code)
+- Self-test ran by itself 62 s after start (PLC traffic seen); result shown on the Checks tab as "automatic" and written into the day file (`selftest 1 WARN WARN -`), so it reaches the daily report and Jira.
+- Shift handover: clock moved past the 22:00 shift change; "last shift 14:00-22:00" kept 1 warning, 15 cycles, self-test WARN; the new shift started clean. Saved in reports/shift.txt so a restart keeps it.
+
 ## Not yet tested on the real setup
 - F10 coil, F16 seal bypass, F18 filter (tested in the simulator only)
 - Machine reports, technician page, slogger2 on QNX itself

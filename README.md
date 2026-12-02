@@ -42,6 +42,9 @@ The same Interceptor, with no code changes, applies to industrial saws, injectio
 - **Self-test** answers "is the Interceptor reading this machine right?": it reads the field I/O directly (read-only Modbus requests) and compares every input, output and analog value with what it parsed from the PLC's traffic, and checks relay contacts against their coils, both safety channels, forwarding delay, the clock, the disk and the taught map. It also keeps each relay's pick-up time, so a slowing (weak) relay shows up.
 - **Input walk test** finds dead inputs and wiring faults: with the guard open (no power to the outputs) the technician actuates each sensor, button and switch by hand and watches it tick green; both channels of each safety pair must change together. It refuses to start, and pauses, whenever the outputs have power.
 
+The self-test also runs by itself a minute after the PLC connects and then once a day; its result goes into the daily report and Jira.
+The Overview page opens with a **shift handover**: this shift and last shift (faults, warnings, cycles, E-stops, self-test) and each relay's pick-up time, with slowing relays flagged. Shift start hours are in `reports/settings.conf`.
+
 Neither check drives anything. Results are saved on the QNX disk (`/data/home/qnxuser/checks/`).
 
 ### Machine reports

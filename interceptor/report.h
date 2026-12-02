@@ -29,4 +29,8 @@ const char *report_every(void);
 int report_set_every(const char *v);
 /* Finished reports waiting for the uplink: reports/outbox/NNNNNN_period.json */
 unsigned long report_outbox_seq(void);
+/* Self-test result for today's report and the shift handover. */
+void report_selftest(const char *overall, const char *failed_names);
+/* Shift handover: {"now":{...},"last":{...}|null}. Shift hours in settings.conf. */
+size_t report_shift_json(char *out, size_t max);
 #endif

@@ -8,6 +8,7 @@
 #include "hrclock.h"
 #include "mapper.h"
 #include "teach.h"
+#include "report.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -64,7 +65,10 @@ struct item { char name[48]; char status[6]; char detail[400]; };
 static struct item items[MAX_ITEMS];
 static int nitems;
 static enum { ST_IDLE, ST_RUNNING, ST_DONE } st;
-static char st_when[32], st_overall[6], st_file[260];
+static char st_when[32], st_overall[6], st_file[260], st_how[16] = "by hand";
+#define AUTO_FIRST_S 60          /* first automatic self-test: a minute after PLC traffic starts */
+#define AUTO_EVERY_S (24 * 3600) /* then once a day */
+static uint64_t next_auto_ns;
 static volatile int thread_done;
 static pthread_t th;
 
@@ -298,7 +302,13 @@ static void selftest_finish(char *msg, size_t n)
         l += snprintf(txt + l, sizeof txt - l, "%-5s %-36s %s\n", items[i].status, items[i].name, items[i].detail);
     save_text("selftest", txt, st_file, sizeof st_file);
     st = ST_DONE;
-    snprintf(msg, n, "self-test %s: %d checks, %d failed, %d warnings (%s)", st_overall, nitems, fails, warns, st_file);
+    char failed[160] = "";
+    size_t fl = 0;
+    for (int i = 0; i < nitems; i++)
+        if (!strcmp(items[i].status, "FAIL") && fl < sizeof failed - 1)
+            fl += snprintf(failed + fl, sizeof failed - fl, "%s%s", fl ? ", " : "", items[i].name);
+    report_selftest(st_overall, failed);
+    snprintf(msg, n, "self-test (%s) %s: %d checks, %d failed, %d warnings (%s)", st_how, st_overall, nitems, fails, warns, st_file);
 }
 
 /* ------------------------------------------------------------------ */
@@ -447,7 +457,7 @@ void checks_init(struct mb_state *mb, struct tap_state *taps, const char *host, 
 
 void checks_command(const char *cmd, char *msg, size_t n)
 {
-    if (!strcmp(cmd, "selftest")) selftest_start(msg, n);
+    if (!strcmp(cmd, "selftest")) { snprintf(st_how, sizeof st_how, "by hand"); selftest_start(msg, n); }
     else if (!strcmp(cmd, "walk start")) walk_start(msg, n);
     else if (!strcmp(cmd, "walk stop")) { if (walk_active) walk_finish("stopped by the technician", msg, n); else snprintf(msg, n, "no walk test running"); }
     else snprintf(msg, n, "unknown check: %s", cmd);
@@ -463,6 +473,15 @@ int checks_tick(char *msg, size_t n)
 {
     static uint64_t last_sample;
     uint64_t t = now_ns();
+    if (st != ST_RUNNING && !walk_active && t >= next_auto_ns) {      /* automatic self-test */
+        if (!next_auto_ns || !MB->frames_rsp) next_auto_ns = t + (uint64_t)AUTO_FIRST_S * 1000000000ULL;
+        else {
+            next_auto_ns = t + (uint64_t)AUTO_EVERY_S * 1000000000ULL;
+            snprintf(st_how, sizeof st_how, "automatic");
+            char m[80];
+            selftest_start(m, sizeof m);
+        }
+    }
     if (st == ST_RUNNING) {
         if (t - last_sample >= 100000000ULL) { last_sample = t; selftest_sample(); }
         if (thread_done) { selftest_finish(msg, n); return 1; }
@@ -496,7 +515,7 @@ static void jstr(char *o, size_t *l, size_t max, const char *s)
 size_t checks_json(char *out, size_t max)
 {
     size_t l = 0;
-    P("{\"selftest\":{\"state\":\"%s\",\"when\":", st == ST_IDLE ? "never" : st == ST_RUNNING ? "running" : "done");
+    P("{\"selftest\":{\"how\":\"%s\",\"state\":\"%s\",\"when\":", st_how, st == ST_IDLE ? "never" : st == ST_RUNNING ? "running" : "done");
     jstr(out, &l, max, st_when); P(",\"overall\":"); jstr(out, &l, max, st_overall);
     P(",\"file\":"); jstr(out, &l, max, st_file); P(",\"items\":[");
     for (int i = 0; st == ST_DONE && i < nitems; i++) {
@@ -519,5 +538,22 @@ size_t checks_json(char *out, size_t max)
         P("%s{\"a\":\"%s\",\"b\":\"%s\",\"changes\":%d,\"worst_ms\":%.0f,\"failed\":%d}", k ? "," : "",
           wpt[wpairs[k].a].name, wpt[wpairs[k].b].name, wpairs[k].changes, wpairs[k].worst_ms, wpairs[k].failed);
     P("]}}\n");
+    return l;
+}
+
+/* Relay health for the shift handover: pick-up times, slowing ones flagged. */
+size_t checks_relay_json(char *out, size_t max)
+{
+    size_t l = 0;
+    P("[");
+    for (int i = 0; i < NREL; i++) {
+        char nm[24];
+        snprintf(nm, sizeof nm, "%s", COIL_CONTACT[i][1] + 2);
+        char *u = strstr(nm, "_CON"); if (u) *u = 0;
+        int slow = rel[i].n[1] >= 3 && rel[i].last[1] > 1.5 * rel[i].mean[1] && rel[i].last[1] > rel[i].mean[1] + 5;
+        P("%s{\"relay\":\"%s\",\"n\":%lu,\"avg_ms\":%.1f,\"last_ms\":%.1f,\"worst_ms\":%.1f,\"slow\":%d}",
+          i ? "," : "", nm, rel[i].n[1], rel[i].mean[1], rel[i].last[1], rel[i].max[1], slow);
+    }
+    P("]");
     return l;
 }

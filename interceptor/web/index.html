@@ -14,6 +14,8 @@
   header { display:flex; gap:24px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0; letter-spacing:.08em; }
   header h1 span { color:var(--dim); font-weight:normal; letter-spacing:0; }
+  .qx { font-style:normal; font-weight:700; letter-spacing:.04em; margin-left:8px; padding:2px 9px; border-radius:10px; font-size:12px;
+        background:linear-gradient(90deg,#4fb3ff,#3ecf8e); color:#0f1417; }
   .stat { color:var(--dim); } .stat b { color:var(--text); font-weight:600; }
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--dim); margin-right:6px; }
   .dot.ok { background:var(--on); box-shadow:0 0 8px var(--on); } .dot.bad { background:var(--alert); }
@@ -87,13 +89,16 @@
   .wkgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:6px; margin-top:10px; }
   .wk { border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:12px; } .wk .lb { color:var(--dim); font-size:11px; }
   .wk.s1 { border-color:var(--warn); } .wk.s2 { border-color:var(--on); background:#12241c; } .wk .v { float:right; }
+  .handover { grid-column:1 / -1; min-height:0; } .hgrid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px; }
+  .hgrid h4 { margin:0 0 4px; font-size:12px; color:var(--accent); letter-spacing:.06em; } .hgrid div { font-size:12.5px; }
+  @media (max-width:1000px) { .hgrid { grid-template-columns:1fr; } }
   footer { color:var(--dim); padding:4px 18px 16px; font-size:12px; }
   @media (max-width: 1100px) { main { grid-template-columns:1fr; } .wide { grid-column:auto; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>INTERCEPTOR <span>passive machine monitor · QNX 8.0</span></h1>
+  <h1>INTERCEPTOR <span>passive machine monitor</span> <em class="qx">QNXcellence</em></h1>
   <div class="stat"><span id="linkdot" class="dot"></span>PLC link <b id="link">?</b></div>
   <div class="stat">uptime <b id="uptime">-</b></div>
   <div class="stat">events <b id="evcount">-</b></div>
@@ -112,6 +117,7 @@
   <button data-tab="checks">Checks</button>
 </nav>
 <main id="overview" class="tab on">
+  <section class="handover"><h2>Shift handover</h2><div id="handover" class="note">-</div></section>
   <section><h2>Alerts</h2><div id="alerts"></div></section>
   <section><h2>Event timeline (newest first)</h2><div id="events"></div></section>
   <section><h2>Live I/O and taps</h2><div id="io" class="io"></div></section>
@@ -167,7 +173,8 @@
     </section>
   </div>
 </div>
-<footer>Technician service page. Read-and-log only: the Interceptor never drives an output, and nothing on this page can. Data from /dev/interceptor on QNX.</footer>
+<footer>Technician service page. Read-and-log only: the Interceptor never drives an output, and nothing on this page can. Data from /dev/interceptor on QNX 8.0.
+<br>QNXcellence: built on QNX® OS 8.0. QNX is a trademark of BlackBerry Limited; this project is independent and not endorsed by BlackBerry.</footer>
 <script>
 const $ = id => document.getElementById(id);
 const get = v => fetch('/api/' + v, {cache:'no-store'}).then(r => {
@@ -432,6 +439,7 @@ async function renderReport() {
       <div class="kpi f"><b>${r.faults}</b><span>Faults</span></div><div class="kpi w"><b>${r.warnings}</b><span>Warnings</span></div>
       <div class="kpi"><b>${cnt(u.cycles)}</b><span>Cycles</span></div><div class="kpi"><b>${hrs(u.machine_run_hours)}</b><span>Run hours</span></div>
       <div class="kpi"><b>${hrs(u.pump_run_hours)}</b><span>Pump hours</span></div><div class="kpi"><b>${cnt(u.estops)}</b><span>E-stops</span></div>
+      ${r.selftest && r.selftest.runs ? `<div class="kpi ${r.selftest.worst === 'FAIL' ? 'f' : r.selftest.worst === 'WARN' ? 'w' : ''}"><b>${r.selftest.worst}</b><span>Self-tests (${r.selftest.runs})</span></div>` : ''}
     </div>`;
   if ((r.alerts || []).length) {
     h += `<table id="ralerts"><thead><tr><th>Severity</th><th>Alert</th><th>Meaning</th><th style="text-align:right">Times</th></tr></thead><tbody>` +
@@ -446,11 +454,28 @@ async function renderReport() {
       return `<tr><td>${esc(x.label)}</td><td class="num">${fmt(x.avg, x.unit)}</td><td class="num">${fmt(x.min)} – ${fmt(x.max, x.unit)}</td>
         <td class="num">${fmt(x.expected, x.unit)}</td><td>${spec}</td><td class="num">${x.n}</td><td><span class="pill ${st[1]}">${st[0]}</span></td></tr>`;
     }).join('') : '<tr><td colspan="7" class="note">No data for this period yet.</td></tr>') + '</tbody></table>';
+  if (r.selftest && r.selftest.failed) h += `<div class="note fl">Self-test failed: ${esc(r.selftest.failed)}</div>`;
   const usage = Object.entries(u);
   if (usage.length) h += `<div class="note">Usage added in this period: ${usage.map(([k, v]) => `${k.replace(/_/g, ' ')} ${/hours/.test(k) ? hrs(v) : cnt(v)}`).join(' · ')}</div>`;
   $('report').innerHTML = h;
 }
 
+function shiftText(x) {
+  if (!x) return '<span class="note">No earlier shift recorded yet.</span>';
+  const u = x.usage || {};
+  const al = (x.alerts || []).sort((a, b) => (a.severity === 'FAULT' ? 0 : 1) - (b.severity === 'FAULT' ? 0 : 1))
+    .map(a => `<span class="sev ${a.severity[0]}">${a.severity}</span>${esc(a.code)} ×${a.count}`).join('<br>');
+  return `<b class="${x.faults ? 'fl' : x.warnings ? 'wl' : ''}">${x.faults} fault${x.faults === 1 ? '' : 's'}, ${x.warnings} warning${x.warnings === 1 ? '' : 's'}</b>
+    · ${Math.round(u.cycles || 0)} cycles · ${Math.round(u.estops || 0)} E-stops · ${(u.machine_run_hours || 0).toFixed(1)} run h
+    ${x.selftest ? `· self-test <span class="pill ${CKP[x.selftest]}">${x.selftest}</span>` : ''}<div style="margin-top:4px">${al || '<span class="note">No alerts.</span>'}</div>`;
+}
+function renderHandover(d) {
+  const s = d.shift || {}, now = s.now || {}, last = s.last;
+  const rel = (d.relays || []).filter(r => r.n).map(r => `${r.relay} ${r.avg_ms.toFixed(0)} ms avg${r.slow ? ` <b class="wl">last ${r.last_ms.toFixed(0)} ms: slowing</b>` : ''}`).join('<br>');
+  $('handover').innerHTML = `<div class="hgrid"><div><h4>THIS SHIFT · since ${esc(now.from || '?')}</h4>${shiftText(now)}</div>
+    <div><h4>LAST SHIFT${last ? ` · ${esc(last.from)}–${esc(last.to)}` : ''}</h4>${shiftText(last)}</div>
+    <div><h4>RELAY PICK-UP TIMES</h4>${rel || '<span class="note">Measured as the relays switch.</span>'}</div></div>`;
+}
 const CKP = { PASS: 'p-ok', WARN: 'p-slow', FAIL: 'p-fail', SKIP: 'p-skip' };
 let walkOn = false;
 async function check(action) {
@@ -464,7 +489,7 @@ function renderChecks(d) {
   const s = d.selftest, w = d.walk;
   $('stbtn').disabled = s.state === 'running';
   $('stsum').innerHTML = s.state === 'never' ? 'Not run yet.' : s.state === 'running' ? 'Running...'
-    : `<span class="pill ${CKP[s.overall]}">${s.overall}</span> ${esc(s.when)} · saved ${esc(s.file)}`;
+    : `<span class="pill ${CKP[s.overall]}">${s.overall}</span> ${esc(s.when)} (${esc(s.how)}) · saved ${esc(s.file)}`;
   $('sttable').querySelector('tbody').innerHTML = (s.items || []).map(i =>
     `<tr><td><span class="pill ${CKP[i.status]}">${i.status}</span></td><td>${esc(i.name)}<div class="note">${esc(i.detail)}</div></td></tr>`).join('');
   walkOn = !!w.active;
@@ -489,8 +514,9 @@ async function tick() {
   if (tab === 'blackbox') return;
   if (tab === 'checks') { try { renderChecks(JSON.parse(await get('checks.json'))); } catch (e) {} return; }
   try {
-    const [st, al, ev, lv, me] = await Promise.all(['status','alerts','events','live','meters'].map(get));
+    const [st, al, ev, lv, me, sh] = await Promise.all(['status','alerts','events','live','meters','shift.json'].map(get));
     renderStatus(st); renderAlerts(al); renderEvents(ev); renderLive(lv);
+    try { renderHandover(JSON.parse(sh)); } catch (e) {}
     $('meters').textContent = me.split('\n').slice(2).join('\n');
   } catch (e) {
     $('link').textContent = 'Interceptor not reachable';

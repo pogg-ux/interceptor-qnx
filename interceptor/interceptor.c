@@ -335,6 +335,16 @@ static void build_views(void)
     ml = checks_json(vbuf, sizeof vbuf);
     views_set(VIEW_CHECKS, vbuf, ml);
 
+    /* ---- shift handover ---- */
+    {
+        size_t sl = (size_t)snprintf(vbuf, sizeof vbuf, "{\"shift\":");
+        sl += report_shift_json(vbuf + sl, sizeof vbuf - sl);
+        sl += (size_t)snprintf(vbuf + sl, sizeof vbuf - sl, ",\"relays\":");
+        sl += checks_relay_json(vbuf + sl, sizeof vbuf - sl);
+        sl += (size_t)snprintf(vbuf + sl, sizeof vbuf - sl, ",\"alerts_total\":%lu}\n", rules_alert_count());
+        views_set(VIEW_SHIFT, vbuf, sl);
+    }
+
     /* ---- teach ---- */
     ml = teach_format(vbuf, sizeof vbuf);
     views_set(VIEW_TEACH, vbuf, ml);
