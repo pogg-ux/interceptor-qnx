@@ -64,6 +64,7 @@
 #include "auth.h"
 #include "limits.h"
 #include "report.h"
+#include "checks.h"
 
 #define MAX_PAIRS 8
 #define BUF_SIZE  4096
@@ -125,7 +126,7 @@ static void on_signal(int s) { (void)s; running = 0; }
 static void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void note(const char *fmt, ...)
 {
-    char msg[160];
+    char msg[320];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
@@ -204,7 +205,7 @@ static int links_open(void)
 
 /* Forwarding time: data in -> data out, per chunk (the only delay the
  * Interceptor adds to the PLC's traffic). Copy-side parsing is after this. */
-static uint64_t fwd_n, fwd_sum_ns, fwd_max_ns, fwd_max_recent_ns, fwd_over_1ms;
+static uint64_t fwd_n, fwd_sum_ns, fwd_max_ns, fwd_max_recent_ns, fwd_last5_ns, fwd_over_1ms;
 static uint64_t fwd_hist[6];   /* <10us, <50us, <100us, <500us, <1ms, >=1ms */
 
 static void fwd_record(uint64_t ns)
@@ -216,6 +217,9 @@ static void fwd_record(uint64_t ns)
     fwd_hist[b]++;
     if (ns >= 1000000) fwd_over_1ms++;
 }
+
+uint64_t fwd_worst_recent_ns(void) { return fwd_max_recent_ns > fwd_last5_ns ? fwd_max_recent_ns : fwd_last5_ns; }
+unsigned long long fwd_count_over_1ms(void) { return fwd_over_1ms; }
 
 static char vbuf[VIEW_MAX];
 static struct event recent[300];
@@ -326,6 +330,10 @@ static void build_views(void)
         if (el < sizeof vbuf - 4) el += (size_t)snprintf(vbuf + el, sizeof vbuf - el, "\n]}\n");
         views_set(VIEW_EXPECT, vbuf, el);
     }
+
+    /* ---- technician checks ---- */
+    ml = checks_json(vbuf, sizeof vbuf);
+    views_set(VIEW_CHECKS, vbuf, ml);
 
     /* ---- teach ---- */
     ml = teach_format(vbuf, sizeof vbuf);
@@ -440,6 +448,7 @@ int main(int argc, char **argv)
     blackbox_init(on_qnx_disk ? BLACKBOX_QNX : BLACKBOX_OTHER);
     limits_init(on_qnx_disk ? LIMITS_QNX : LIMITS_OTHER);
     report_init(on_qnx_disk ? REPORTS_QNX : REPORTS_OTHER);
+    checks_init(&mb, &taps, field_host, field_port, on_qnx_disk ? "/data/home/qnxuser" : ".");
     int nlim = limits_load();
 
     int ls = open_listen(listen_port);
@@ -553,6 +562,10 @@ int main(int argc, char **argv)
             if (cmd[0] == '\x01' && !strncmp(cmd + 1, "report-every ", 13)) {
                 note(report_set_every(cmd + 14) == 0 ? "reports to Jira: every %s (monthly always)" : "bad report setting: %s", cmd + 14);
                 last_report_ms = 0;
+            } else if (cmd[0] == '\x01' && !strncmp(cmd + 1, "check ", 6)) {
+                char msg[300];
+                checks_command(cmd + 7, msg, sizeof msg);
+                note("%s", msg);
             } else if (cmd[0] == '\x01') {            /* from the logged-in technician page */
                 char msg[120];
                 limits_command(cmd + 1, msg, sizeof msg);
@@ -568,6 +581,10 @@ int main(int argc, char **argv)
         rules_tick(ev_since_start_ns());
         meters_tick(ev_since_start_ns());
         report_tick();
+        {
+            char cmsg[300];
+            if (checks_tick(cmsg, sizeof cmsg)) note("%s", cmsg);
+        }
         if (now_ms - last_report_ms >= 60000 || last_report_ms == 0) {   /* reports: once a minute */
             static char rb[VIEW_MAX];
             last_report_ms = now_ms;
@@ -576,7 +593,7 @@ int main(int argc, char **argv)
             views_set(VIEW_REPORT_MONTH, rb, report_build("month", rb, sizeof rb));
         }
         if (now_ms - last_live_ms >= 250) { last_live_ms = now_ms; build_views(); }
-        if (now_ms - last_recent_reset_ms >= 5000) { last_recent_reset_ms = now_ms; fwd_max_recent_ns = 0; }
+        if (now_ms - last_recent_reset_ms >= 5000) { last_recent_reset_ms = now_ms; fwd_last5_ns = fwd_max_recent_ns; fwd_max_recent_ns = 0; }
     }
 
     for (int i = 0; i < MAX_PAIRS; i++) if (pairs[i].plc >= 0) close_pair(i, "shutdown");

@@ -221,6 +221,8 @@ class Machine:
             "F17_seal_in_bad": False,  # pump seal-in contact fails
             "F18_filter_rate": 0.0,  # filter dP growth (psi per cycle)
         }
+        self.trips = {}                # sensor -> (value, until): a technician actuating it by hand
+        self.dead = set()              # injected dead inputs / tap channels (read 0 always)
         self._eject_was_out = False
         self._index_started_at = None
         self._was_at_bottom = False
@@ -260,7 +262,7 @@ class Machine:
                 pass
 
     def tap(self, name, val):
-        val = 1 if val else 0
+        val = 1 if val and name not in self.dead else 0
         if self.taps[name] != val:
             self.taps[name] = val
             self._send({"t": round(self.now(), 6), "tap": name, "v": val})
@@ -513,6 +515,14 @@ class Machine:
             self.set_di("M1_AUX", m1_aux)
             self.set_di("PANIC_ACTIVE", panic)
             self.set_di("MC_READY", mc_up)
+            for name, (val, until) in list(self.trips.items()):   # technician actuating a sensor by hand
+                if now < until:
+                    self.set_di(name, val)
+                else:
+                    del self.trips[name]
+            for name in self.dead:                                  # injected dead input
+                if name in DI:
+                    self.set_di(name, 0)
         else:
             for i in range(len(DI)):
                 self.bank.di[i] = 0
@@ -596,6 +606,9 @@ class Machine:
         twist                  release a latched E-stop (gen 1)
         panic 0|1              gen 2 panic button
         fault NAME VALUE       set a fault parameter (see self.faults)
+        trip NAME [seconds]    a technician actuates a sensor by hand (flips it, default 1 s)
+        guard 0|1              open (0) or close (1) the guard door (both channels)
+        dead NAME 0|1          make an input or tap channel dead (always reads 0)
         parts 0|1              parts available on infeed
         status                 one-line status
         """
@@ -666,6 +679,22 @@ class Machine:
                 self.faults[name] = type(cur)(float(v))
             if name == "F14_amp_forgets" and not self.faults[name]:
                 self.amp = dict(AMP_DEFAULT)       # re-commissioned
+            return "ok"
+        if cmd == "trip" and len(parts) >= 2:
+            name = parts[1].upper()
+            if name not in DI:
+                return "unknown input " + name
+            secs = float(parts[2]) if len(parts) > 2 else 1.0
+            self.trips[name] = (0 if self.bank.di[DI.index(name)] else 1, now + secs)
+            return "ok"
+        if cmd == "guard" and len(parts) == 2:
+            self.safety["GUARD_A"] = self.safety["GUARD_B"] = int(parts[1])
+            return "ok"
+        if cmd == "dead" and len(parts) == 3:
+            name = parts[1].upper()
+            if name not in DI and name not in self.taps:
+                return "unknown input or tap " + name
+            (self.dead.add if parts[2] == "1" else self.dead.discard)(name)
             return "ok"
         if cmd == "parts" and len(parts) == 2:
             self.parts_available = parts[1] == "1"

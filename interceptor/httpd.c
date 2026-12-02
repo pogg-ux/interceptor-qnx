@@ -9,6 +9,7 @@
  *   GET  /api/report?period=day|week|month   machine report (JSON)
  *   POST /api/limits          set/clear a builder's acceptable range (login)
  *   POST /api/settings        how often reports go to Jira: day|week|month (login)
+ *   POST /api/check           self-test / input walk test start-stop (login; read-only checks)
  * Nothing here can change the machine. The only things a logged-in tech can
  * change are the Interceptor's own acceptable-range settings.
  */
@@ -214,6 +215,22 @@ static void handle(int fd)
     if (!strcmp(path, "/logout")) {
         auth_logout(cookie);
         redirect(fd, "/login", "Set-Cookie: icpt_session=; Path=/; Max-Age=0\r\n");
+        return;
+    }
+    if (!strcmp(method, "POST") && !strcmp(path, "/api/check")) {
+        /* Technician checks: self-test, input walk test. Both only read. */
+        if (!auth_session_ok(cookie)) { reply(fd, 401, "text/plain", "login required\n", 15); return; }
+        const char *xr = header(req, "X-Interceptor");
+        if (!xr || strncmp(xr, "1", 1)) { reply(fd, 400, "text/plain", "bad request\n", 12); return; }
+        const char *b = strstr(req, "\r\n\r\n");
+        const char *p = b ? strstr(b + 4, "action=") : NULL;
+        char v[24] = "";
+        if (p) url_decode(p + 7, v, sizeof v);
+        const char *c = !strcmp(v, "selftest") ? "\x01" "check selftest" : !strcmp(v, "walk-start") ? "\x01" "check walk start"
+                      : !strcmp(v, "walk-stop") ? "\x01" "check walk stop" : NULL;
+        if (!c) { reply(fd, 400, "text/plain", "bad request\n", 12); return; }
+        views_push_cmd(c);
+        reply(fd, 200, "text/plain", "ok\n", 3);
         return;
     }
     if (!strcmp(method, "POST") && !strcmp(path, "/api/settings")) {

@@ -51,5 +51,6 @@ void mapper_on_missing(map_missing_cb cb);
 #define PAUSE_NO_PLC 2     /* PLC not connected: outputs frozen */
 void mapper_set_paused(int reason, int on);
 int mapper_next_sample(struct map_sample *s);
+int mapper_trusted_count(void);
 
 #endif

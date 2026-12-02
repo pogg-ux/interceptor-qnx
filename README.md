@@ -38,6 +38,12 @@ The same Interceptor, with no code changes, applies to industrial saws, injectio
 | F8 dead eject solenoid | output ON but the extended switch never came: shows which link broke |
 | F10 / F16 / F18 | coil current low / oil per stroke high (seal bypass) / filter ΔP rising |
 
+### Technician checks (Checks tab, login)
+- **Self-test** answers "is the Interceptor reading this machine right?": it reads the field I/O directly (read-only Modbus requests) and compares every input, output and analog value with what it parsed from the PLC's traffic, and checks relay contacts against their coils, both safety channels, forwarding delay, the clock, the disk and the taught map. It also keeps each relay's pick-up time, so a slowing (weak) relay shows up.
+- **Input walk test** finds dead inputs and wiring faults: with the guard open (no power to the outputs) the technician actuates each sensor, button and switch by hand and watches it tick green; both channels of each safety pair must change together. It refuses to start, and pauses, whenever the outputs have power.
+
+Neither check drives anything. Results are saved on the QNX disk (`/data/home/qnxuser/checks/`).
+
 ### Machine reports
 Every day the Interceptor writes a short report (`/data/home/qnxuser/reports/`): each reading's average against what it learned and the builder's range, plus the faults, warnings and usage. The technician page shows today, this week and this month. Finished reports go to Jira: monthly always, weekly or daily if the owner picks it on the Reports tab. In Jira each report lists changes over time with a sparkline and the trend data for charts.
 

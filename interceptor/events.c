@@ -1,4 +1,5 @@
 #include "events.h"
+#include "checks.h"
 #include "hrclock.h"
 #include "mapper.h"
 #include "rules.h"
@@ -59,6 +60,7 @@ void ev_push(enum ev_src src, const char *name, int old_v, int new_v)
     teach_on_event(e);
     analog_on_event(e);
     meters_on_event(e);
+    checks_on_event(e);
 }
 
 void ev_alert(const char *code, const char *text)

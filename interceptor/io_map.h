@@ -64,6 +64,15 @@ static const char *const OPERATOR_INPUTS[] = {
  * so they don't bury the motion and safety events. */
 static const char *const QUIET_POINTS[] = { "T_SSR_OUT", "AO_HEAT_DUTY" };
 
+/* Input walk test: inputs a technician can't actuate by hand (the machine
+ * itself drives them), so they're left out of the checklist. */
+static const char *const WALK_SKIP[] = { "SR1_OK", "M1_AUX", "MC_READY", "SIM_PLC_POWERED", "PANIC_ACTIVE" };
+/* Hardwired taps a technician can actuate by hand (in the walk test). */
+static const char *const WALK_TAPS[] = { "T_ESTOP_A", "T_ESTOP_B", "T_GUARD_A", "T_GUARD_B", "T_SEL_POWER", "T_SEL_START" };
+/* The PLC can read its inputs only with control power on (and booted). */
+#define CTRL_POWER_TAP "T_CTRL_POWER"
+#define PLC_BOOT_MS    5000
+
 /* Encoder counter (ENC_COUNT) wraps at this many counts. */
 #define ENC_COUNTS_PER_REV 4000.0
 

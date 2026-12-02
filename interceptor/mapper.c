@@ -277,3 +277,13 @@ size_t mapper_json(char *out, size_t max)
 #undef P
     return len;
 }
+
+/* How many output -> result chains are trusted (for the self-test). */
+int mapper_trusted_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < nedges; i++)
+        for (int k = 0; k < edges[i].nr; k++)
+            if (trusted(&edges[i], &edges[i].r[k])) n++;
+    return n;
+}

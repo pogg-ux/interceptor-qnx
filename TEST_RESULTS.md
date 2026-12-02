@@ -51,6 +51,17 @@ QNX thread priorities (SCHED_RR): passthrough 28, resource manager 16, black box
 - Uplink: sent both finished reports once, remembered the last one sent, sent nothing again on restart.
 - Forge app: report issue created, retry ignored, trend kept per machine; 4 reports in a row show "+30% over 4 reports" and a sparkline (15 tests pass).
 
+## Technician checks (tested on Linux with the same code; QNX run pending)
+Self-test (machine running): PLC traffic, all 30 inputs, 15 outputs and 8 analog inputs read directly from the field I/O matched what the
+Interceptor read from the PLC's traffic; 4 relays, 3 safety pairs, clock (2.0026 s vs 2.0026 s), disk and taught map (14 motions) PASS.
+Relay pick-up times measured passively (MCR 12 ms, M1 30 ms).
+- Welded pump contactor (F2 injected, coil off): self-test FAIL "Relay M1 - contact CLOSED while the coil is OFF".
+- Walk test refused while output power was on; started with the guard open (31 inputs).
+- Hand-actuated sensors and buttons ticked; a dead input (injected) stayed unticked; with control power off only the hardwired
+  channels counted (PLC inputs ignored until it had booted again).
+- Guard channel B made to lag 0.5 s: walk test flagged the guard pair "TOO SLOW" (worst 506 ms); E-stop pair 0 ms.
+- No login 401, unknown action 400. Results saved to checks/selftest_*.txt and checks/walk_*.txt.
+
 ## Not yet tested on the real setup
 - F10 coil, F16 seal bypass, F18 filter (tested in the simulator only)
 - Machine reports, technician page, slogger2 on QNX itself
