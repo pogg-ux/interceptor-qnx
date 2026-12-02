@@ -161,7 +161,7 @@ int auth_set_password_interactive(const char *path)
     if (strcmp(a, b)) { printf("They don't match. Nothing changed.\n"); return 1; }
     if (strlen(a) < 8) { printf("Too short. Nothing changed.\n"); return 1; }
     if (save_hash(a)) { printf("Could not save %s\n", path); return 1; }
-    printf("Saved. Restart the Interceptor to use it. Existing logins end at restart.\n");
+    printf("Saved. Log in with it now (no restart needed).\n");
     return 0;
 }
 
@@ -171,9 +171,29 @@ int auth_set_password_interactive(const char *path)
 static struct { char tok[33]; time_t exp; } sess[MAX_SESS];
 static time_t fail_t[5];
 
+/* Pick up a password changed with --set-password without a restart. */
+static void reload_if_changed(void)
+{
+    static time_t seen;
+    struct stat st;
+    if (stat(hash_path, &st) != 0 || st.st_mtime == seen) return;
+    FILE *f = fopen(hash_path, "r");
+    if (!f) return;
+    char s[33], h[65];
+    int it = 0;
+    if (fscanf(f, "sha256-x%d %32s %64s", &it, s, h) == 3 && it == ITER) {
+        memcpy(salt_hex, s, sizeof s); memcpy(hash_hex, h, sizeof h);
+        seen = st.st_mtime;
+    }
+    fclose(f);
+}
+
 int auth_login(const char *password, char *token_out, size_t len)
 {
     time_t now = time(NULL);
+    pthread_mutex_lock(&lock);
+    reload_if_changed();
+    pthread_mutex_unlock(&lock);
     pthread_mutex_lock(&lock);
     int recent = 0;
     for (int i = 0; i < 5; i++) if (now - fail_t[i] < 60) recent++;
