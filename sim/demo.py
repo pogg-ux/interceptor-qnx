@@ -7,6 +7,7 @@ taught map (start.sh teach once).
   2. F3 lazy guard channel    -> safety discrepancy alert
   3. F2 welded pump contactor -> E-stop pressed, pump keeps running: mismatch alert
   4. F8 dead eject solenoid   -> broken chain alert, shows which link broke
+  5. (extra, --only 5) F4 slow safety relay -> safety response alert
 Each fault is cleared and the machine recovered before the next.
 
 Usage: python3 demo.py [--only 1,3] [--web http://localhost:8090]
@@ -207,5 +208,20 @@ if step(4):
     sim("fault", "F8_eject_dead", 0)
     print("  " + GRN + "cleared: solenoid replaced" + END)
     recover()
+
+if 5 in only:   # extra scene, not in the default video run
+    caption("5", "SLOW SAFETY RELAY  (F4)", """
+    The safety relay's contacts have started to stick. After an E-stop they
+    still open, so everything looks fine, but they take several times longer
+    than at Teach. Stopping time is part of the machine's safety design.""")
+    sim("press", "PB_STOP")                  # finish the cycle, stop at READY: safe place for an E-stop
+    wait_state({40}, 20)
+    n0, _ = alerts()
+    sim("fault", "F4_sr1_slow", 0.18)
+    sim("estop")
+    wait_alert(n0, 10, "F4")
+    sim("fault", "F4_sr1_slow", 0)
+    print("  " + GRN + "cleared: safety relay replaced" + END)
+    recover(after_estop=True)
 
 print("\n" + BOLD + "Demo complete." + END + " Every alert above froze a black-box file on the QNX target.")
