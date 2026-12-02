@@ -34,6 +34,21 @@
   .io h3 { grid-column:1/-1; font-size:11px; color:var(--warn); margin:10px 0 4px; letter-spacing:.08em; }
   #meters, #baselines { white-space:pre; font-size:12px; color:var(--text); overflow:auto; }
   .wide { grid-column: 1 / span 2; }
+  nav#tabs { display:flex; gap:6px; padding:10px 18px 0; flex-wrap:wrap; }
+  nav#tabs button.on { border-color:var(--accent); color:#fff; }
+  a.btn { background:var(--panel); color:var(--text); border:1px solid var(--line); padding:6px 10px; border-radius:6px; text-decoration:none; }
+  .tab { display:none; } .tab.on { display:grid; }
+  div.tab.on { display:block; padding:14px 18px; }
+  .hint { color:var(--dim); margin:0 0 12px; }
+  .fault { background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--alert); border-radius:8px; padding:12px 14px; margin-bottom:12px; }
+  .fault h3 { margin:0 0 4px; font-size:15px; color:var(--alert); } .fault .t { color:var(--dim); float:right; }
+  .fault .what { margin:6px 0; } .fault .mean { color:var(--dim); margin:6px 0; }
+  .fault ul { margin:6px 0 0 18px; padding:0; } .fault .lbl { color:var(--warn); font-size:12px; letter-spacing:.06em; }
+  .bbwrap { display:grid; grid-template-columns: 340px 1fr; gap:12px; }
+  #bblist div { padding:7px 10px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; cursor:pointer; background:var(--panel); font-size:12.5px; }
+  #bblist div:hover, #bblist div.on { border-color:var(--accent); }
+  #bbview, #mapview, #meterview { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; white-space:pre; overflow:auto; font-size:12.5px; max-height:75vh; margin:0; }
+  @media (max-width: 800px) { .bbwrap { grid-template-columns:1fr; } }
   footer { color:var(--dim); padding:4px 18px 16px; font-size:12px; }
   @media (max-width: 1100px) { main { grid-template-columns:1fr; } .wide { grid-column:auto; } }
 </style>
@@ -46,19 +61,120 @@
   <div class="stat">events <b id="evcount">-</b></div>
   <div class="stat">alerts <b id="alcount">-</b></div>
   <div class="stat">teach <b id="teach">-</b></div>
-  <div style="margin-left:auto"><button id="notify">Enable desktop alerts</button></div>
+  <div style="margin-left:auto;display:flex;gap:8px"><button id="notify">Enable desktop alerts</button><a class="btn" href="/logout">Log out</a></div>
 </header>
-<main>
+<nav id="tabs">
+  <button data-tab="overview" class="on">Overview</button>
+  <button data-tab="faults">Faults</button>
+  <button data-tab="blackbox">Black box</button>
+  <button data-tab="map">Machine map</button>
+  <button data-tab="metersTab">Meters</button>
+</nav>
+<main id="overview" class="tab on">
   <section><h2>Alerts</h2><div id="alerts"></div></section>
   <section><h2>Event timeline (newest first)</h2><div id="events"></div></section>
   <section><h2>Live I/O and taps</h2><div id="io" class="io"></div></section>
   <section class="wide"><h2>Learned baselines</h2><div id="baselines"></div></section>
   <section><h2>Usage meters</h2><div id="meters"></div></section>
 </main>
-<footer>Read-and-log only: the Interceptor never drives an output. Data from /dev/interceptor on QNX, refreshed every second.</footer>
+<div id="faults" class="tab">
+  <p class="hint">Each alert: what the machine showed, what it means, and what to check first. Newest first.</p>
+  <div id="faultlist"></div>
+</div>
+<div id="blackbox" class="tab">
+  <p class="hint">Every alert froze the last 60 seconds of the timeline and the I/O state at that moment. Pick one.</p>
+  <div class="bbwrap"><div id="bblist"></div><pre id="bbview">Select a file on the left.</pre></div>
+</div>
+<div id="map" class="tab">
+  <p class="hint">Learned without reading the PLC program: each output, what follows it, and how long it normally takes.</p>
+  <pre id="mapview"></pre>
+</div>
+<div id="metersTab" class="tab"><pre id="meterview"></pre></div>
+<footer>Technician service page. Read-and-log only: the Interceptor never drives an output, and nothing on this page can. Data from /dev/interceptor on QNX.</footer>
 <script>
 const $ = id => document.getElementById(id);
-const get = v => fetch('/api/' + v, {cache:'no-store'}).then(r => r.ok ? r.text() : Promise.reject(r.status));
+const get = v => fetch('/api/' + v, {cache:'no-store'}).then(r => {
+  if (r.status === 401) { location.href = '/login'; return Promise.reject(401); }
+  return r.ok ? r.text() : Promise.reject(r.status);
+});
+const FAULTS = {
+  F1: {
+    title: 'Motion getting slower',
+    meaning: 'A motion now takes longer than it did when the machine was taught. The PLC will not alarm until its own timeout (often several seconds), so this is an early warning.',
+    check: ['Valve for this motion (sticking spool, dirty pilot)', 'Air or hydraulic pressure at the valve', 'Cylinder seals and guides for drag', 'Limit switch position or target'],
+    contractor: 'hydraulics'
+  },
+  F2: {
+    title: 'Relay or contactor contact not following its coil',
+    meaning: 'A coil and its own contact disagree. Coil OFF with the contact still ON is a welded contact: the load keeps running after a stop. Coil ON with the contact OFF is a burnt or open contact.',
+    check: ['Replace the contactor/relay named in the alert', 'Lock out before working: a welded contact means the load may still be live', 'Check why it welded: overload, short cycling, undersized contactor'],
+    contractor: 'electrical'
+  },
+  F3: {
+    title: 'Safety channels disagree',
+    meaning: 'The two channels of a dual-channel safety device changed at different times. The safety relay still tripped on the good channel, so the machine looks normal, but one channel is no longer protecting anyone.',
+    check: ['Safety switch on the lagging channel (contacts, actuator alignment)', 'Wiring of the lagging channel to the safety relay', 'Do not bypass: replace the switch'],
+    contractor: 'safety'
+  },
+  F4: {
+    title: 'Safety relay slow to open',
+    meaning: 'After a safety trip, the safety relay contacts took much longer to open than at Teach. Stopping time is part of the safety calculation.',
+    check: ['Safety relay (K1/K2) condition and age', 'Contact welding or sticking', 'Re-verify stopping time before returning to production'],
+    contractor: 'safety'
+  },
+  F5: {
+    title: 'Hydraulic pump wear',
+    meaning: 'The pump is working harder for less: pressure builds slower or peaks lower, current or vibration is up compared with Teach.',
+    check: ['Pump condition (case drain flow, noise)', 'Suction strainer and oil level', 'Relief valve setting', 'Motor coupling alignment'],
+    contractor: 'hydraulics'
+  },
+  F6: {
+    title: 'Encoder count per index is off',
+    meaning: 'The index moves a different number of encoder counts than at Teach, while the position sensor still makes. Parts may be landing off-station.',
+    check: ['Encoder coupling (slipping)', 'Encoder cable and shield', 'Index drive and brake'],
+    contractor: 'electrical'
+  },
+  F7: {
+    title: 'Heater needs more power to hold temperature',
+    meaning: 'The heater duty needed to hold setpoint has climbed compared with Teach, a sign of a weak or failing element.',
+    check: ['Heater element resistance', 'Heater relay/SSR output', 'Insulation and thermocouple'],
+    contractor: 'electrical'
+  },
+  F8: {
+    title: 'Broken chain: output on, no motion',
+    meaning: 'The PLC turned the output on, but the result that always follows never happened. The fault is after the output: check the device, not the PLC program.',
+    check: ['Solenoid coil (resistance, connector)', 'Valve and air/oil supply to it', 'Cylinder and its sensor', 'Output wiring from the PLC card to the coil'],
+    contractor: 'electrical'
+  },
+  F10: {
+    title: 'Valve coil current low',
+    meaning: 'The proportional valve coil draws less current than at Teach: high-resistance coil, bad connector, or amplifier problem.',
+    check: ['Coil resistance and connector', 'Amplifier output and settings'],
+    contractor: 'electrical'
+  },
+  F16: {
+    title: 'More oil per stroke (seal bypass)',
+    meaning: 'Each press stroke uses more oil than at Teach for the same motion: internal leakage past a cylinder seal.',
+    check: ['Cylinder piston seals', 'Valve internal leakage'],
+    contractor: 'hydraulics'
+  },
+  F18: {
+    title: 'Hydraulic filter clogging',
+    meaning: 'Pressure drop across the filter is rising compared with Teach.',
+    check: ['Replace the filter element', 'Check oil cleanliness'],
+    contractor: 'hydraulics'
+  }
+};
+const family = code => (/^(F\d+)/.exec(code || '') || [, 'OTHER'])[1];
+let tab = 'overview';
+document.querySelectorAll('nav#tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.id === b.dataset.tab));
+  tab = b.dataset.tab;
+  if (tab === 'blackbox') loadBlackbox();
+  tick();
+});
+let lastAlertText = '';
 let lastAlerts = -1;
 
 $('notify').onclick = async () => {
@@ -100,6 +216,7 @@ function renderAlerts(t) {
     new Notification('Interceptor: ' + a[2], { body: a[3], tag: 'interceptor-' + total });
   }
   lastAlerts = total;
+  lastAlertText = t;
   const b = t.indexOf('\nBaselines');
   $('baselines').textContent = b >= 0 ? t.slice(b + 1) : '';
 }
@@ -126,7 +243,40 @@ function renderLive(t) {
   $('io').innerHTML = html;
 }
 
+function renderFaults(t) {
+  const items = [];
+  for (const l of t.split('\n').slice(1)) {
+    if (!l.trim()) break;
+    const mm = l.match(/^\s*([\d.]+)  (.{16}) (.*)$/);
+    if (mm) items.push({ t: +mm[1], code: mm[2].trim(), text: mm[3] });
+  }
+  $('faultlist').innerHTML = items.length ? items.reverse().map(a => {
+    const f = FAULTS[family(a.code)] || { title: a.code, meaning: '', check: [] };
+    return `<div class="fault"><span class="t">${a.t.toFixed(1)} s</span><h3>${esc(a.code)} · ${esc(f.title)}</h3>
+      <div class="what">${esc(a.text)}</div><div class="mean">${esc(f.meaning)}</div>
+      ${f.check.length ? `<div class="lbl">CHECK FIRST</div><ul>${f.check.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}</div>`;
+  }).join('') : '<div class="none" style="color:var(--on)">No alerts. Machine matches its baseline.</div>';
+}
+
+async function loadBlackbox() {
+  const list = (await get('blackbox')).split('\n').filter(Boolean);
+  $('bblist').innerHTML = list.length ? list.map(n => {
+    const m = /^bb_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)_(.*)\.txt$/.exec(n);
+    const label = m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]} UTC · ${m[7].replace(/_/g, ' ')}` : n;
+    return `<div data-f="${esc(n)}">${esc(label)}</div>`;
+  }).join('') : '<p class="hint">No black-box files yet.</p>';
+  $('bblist').querySelectorAll('div').forEach(d => d.onclick = async () => {
+    $('bblist').querySelectorAll('div').forEach(x => x.classList.toggle('on', x === d));
+    $('bbview').textContent = await get('blackbox/' + d.dataset.f);
+  });
+}
+
 async function tick() {
+  if (tab !== 'overview') { try { renderStatus(await get('status')); const al = await get('alerts'); renderAlerts(al); } catch (e) {} }
+  if (tab === 'faults') { try { renderFaults(await get('alerts')); } catch (e) {} return; }
+  if (tab === 'map') { try { $('mapview').textContent = await get('map'); } catch (e) {} return; }
+  if (tab === 'metersTab') { try { $('meterview').textContent = await get('meters'); } catch (e) {} return; }
+  if (tab === 'blackbox') return;
   try {
     const [st, al, ev, lv, me] = await Promise.all(['status','alerts','events','live','meters'].map(get));
     renderStatus(st); renderAlerts(al); renderEvents(ev); renderLive(lv);

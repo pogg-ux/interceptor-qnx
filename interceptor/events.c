@@ -6,6 +6,7 @@
 #include "io_map.h"
 #include "analog.h"
 #include "meters.h"
+#include "slog.h"
 #include <string.h>
 
 static struct event ring[EV_RING];
@@ -72,6 +73,7 @@ void ev_alert(const char *code, const char *text)
     char line[160];
     ev_format(e, line, sizeof line);
     puts(line);
+    slog_alert(code, text);                 /* QNX system log: slog2info -b interceptor */
 }
 
 void ev_dump(FILE *f, int n)

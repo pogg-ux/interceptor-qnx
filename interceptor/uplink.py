@@ -2,9 +2,9 @@
 uplink: sends the Interceptor's alerts and usage meters to the Forge app
 (Interceptor for Jira), which turns them into Jira work orders.
 
-The Interceptor on QNX publishes its views read-only over HTTP (:8081). This
-gateway, running in WSL, watches them and posts to the Forge web trigger over
-HTTPS. In a real install it is the box's network uplink; it never sends
+The Interceptor on QNX publishes its views as files under /dev/interceptor
+(QNX resource manager). This gateway, running in WSL, reads them over ssh and
+posts to the Forge web trigger over HTTPS. In a real install it is the box's network uplink; it never sends
 anything back to the machine.
 
 Settings (never commit these): ~/.config/interceptor/uplink.env
@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -26,7 +27,6 @@ from datetime import datetime, timezone
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--qnx", default=os.environ.get("QNX_IP", "192.168.122.158"))
-ap.add_argument("--qnx-port", type=int, default=8081)
 ap.add_argument("--config", default=os.path.expanduser("~/.config/interceptor/uplink.env"))
 ap.add_argument("--meters-every", type=float, default=900, help="seconds between meter snapshots")
 ap.add_argument("--send-existing", action="store_true", help="also send alerts that were already there at start")
@@ -46,7 +46,7 @@ MACHINE = os.environ.get("MACHINE", cfg.get("MACHINE", "GIPC-1"))
 if not FORGE_URL or not TOKEN:
     sys.exit("uplink: set FORGE_URL and INTERCEPTOR_TOKEN in %s (see the top of this file)" % args.config)
 
-BASE = "http://%s:%d/api/" % (args.qnx, args.qnx_port)
+BASE = "qnxuser@%s:/dev/interceptor/" % args.qnx
 ALERT_RE = re.compile(r"^\s*([\d.]+)  (.{16}) (.*)$")
 
 
@@ -55,7 +55,11 @@ def now_iso():
 
 
 def view(name):
-    return urllib.request.urlopen(BASE + name, timeout=3).read().decode()
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "qnxuser@" + args.qnx,
+                        "cat /dev/interceptor/" + name], capture_output=True, text=True, timeout=10)
+    if r.returncode != 0:
+        raise OSError(r.stderr.strip() or "ssh failed")
+    return r.stdout
 
 
 def post(msg):

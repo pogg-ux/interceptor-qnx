@@ -22,7 +22,8 @@ The same Interceptor, with no code changes, applies to industrial saws, injectio
 | **Rules** | Plain, explainable checks, no machine learning: timing drift, coil/contact mismatch (welded contact), safety channel discrepancy, slow safety response, broken chain, analog curve shape. |
 | **Black box** | Every alert freezes the last 60 s of the timeline and the I/O state to disk. |
 | **Usage meters** | Pump hours, cycles, strokes, E-stops, counted by the Interceptor itself; they survive power loss, unlike the PLC's counters. |
-| **Dashboard** | Read-only web page with desktop notifications for new alerts. |
+| **Technician service page** | Password-protected web page served by the Interceptor itself, for a tech at the machine with a phone, tablet or laptop: live I/O, timeline, each fault with what it means and what to check first, black-box viewer, learned map, meters. Nothing on it can move the machine. |
+| **QNX system log** | Alerts and key events also go to `slogger2`, so `slog2info -b interceptor` shows them next to the system's own messages. |
 
 ### Faults it catches that the PLC doesn't
 | Fault (simulator) | Interceptor alert |
@@ -43,6 +44,7 @@ The same Interceptor, with no code changes, applies to industrial saws, injectio
 | **Resource manager** (`dispatch_create`, `resmgr_attach`, `iofunc_*`, `resmgr_msgread`) | `interceptor/resmgr.c` | `resmgr_start()`, `io_read()`, `io_write()` | `/dev/interceptor/{live,events,status,map,map.json,alerts,teach,meters}`: any QNX tool can `cat` them; Teach commands are written to `/dev/interceptor/teach` |
 | Real-time priorities (`pthread_setschedparam`, `SCHED_RR`) | `interceptor/prio.h` | `prio_set()` | Passthrough 28 > resmgr 16 > black box 12 > web 8: readers can never delay the PLC's traffic |
 | Threads (POSIX on QNX) | `resmgr.c`, `blackbox.c`, `httpd.c` | `resmgr_thread()`, `writer()`, `server()` | Dispatch loop, detached disk writer, web server, all off the passthrough path |
+| System logger (`slog2_register`, `slog2f`, `-lslog2`) | `interceptor/slog.c` | `slog_init()`, `slog_alert()` | Alerts land in the QNX system log: `slog2info -b interceptor` |
 | Persistent storage on the QNX target | `teach.c`, `meters.c`, `blackbox.c` | `save()`, `meters_save()`, `blackbox_freeze()` | Taught map, meters and black-box files in `/data/home/qnxuser/` |
 | QNX networking (io-sock, BSD sockets, `-lsocket`) | `interceptor/interceptor.c` | `main()` poll loop | TCP passthrough, UDP tap and command ports, HTTP |
 
@@ -64,7 +66,7 @@ echo start > /dev/interceptor/teach
    bash start.sh teach      # run the Teach Mode walkthrough first (~2.5 min)
    bash stop.sh
    ```
-4. Dashboard: **http://localhost:8090** in Chrome or Edge.
+4. Technician page: **http://localhost:8090** in Chrome or Edge. The first start prints a generated password once on the QNX console; change it as root with `/data/home/qnxuser/interceptor --set-password`. Only a salted hash is stored.
 5. Inject faults: `cd sim && python3 simctl.py fault F1_rate 0.03` (full list in [`PROGRESS.md`](PROGRESS.md)).
 
 Manual build only: `source ~/qnx800/qnxsdp-env.sh && cd interceptor && python3 gen_web.py && qcc -Vgcc_ntox86_64 -O2 -Wall *.c -o interceptor -lsocket -lm`, then copy to the target and run `./interceptor` as root (root is needed to create `/dev/interceptor`).

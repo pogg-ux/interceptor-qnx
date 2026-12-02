@@ -11,7 +11,7 @@ taught map (start.sh teach once).
   6-8 (extra, --only 6,7,8) F6 encoder miscount, F7 weak heater, F5 pump wear
 Each fault is cleared and the machine recovered before the next.
 
-Usage: python3 demo.py [--only 1,3] [--web http://localhost:8090]
+Usage: python3 demo.py [--only 1,3] [--qnx 192.168.122.158]
 License: MIT
 """
 import argparse
@@ -19,14 +19,13 @@ import os
 import subprocess
 import sys
 import time
-import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from modbus_tcp import ModbusTCPClient  # noqa: E402
 from plc_watch import read_status  # noqa: E402
 ap = argparse.ArgumentParser()
-ap.add_argument("--web", default="http://localhost:8090")
+ap.add_argument("--qnx", default=os.environ.get("QNX_IP", "192.168.122.158"))
 ap.add_argument("--only", default="")
 ap.add_argument("--normal-s", type=float, default=20)
 args = ap.parse_args()
@@ -41,9 +40,11 @@ def sim(*a):
 
 
 def alerts():
+    """The Interceptor's alert list, read from /dev/interceptor/alerts on QNX."""
     try:
-        t = urllib.request.urlopen(args.web + "/api/alerts", timeout=2).read().decode()
-    except OSError:
+        t = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "qnxuser@" + args.qnx,
+                            "cat /dev/interceptor/alerts"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
         return 0, []
     lines = t.split("\n")
     n = int(lines[0].split(":")[1].split()[0]) if ":" in lines[0] else 0

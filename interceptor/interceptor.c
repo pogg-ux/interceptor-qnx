@@ -60,6 +60,8 @@
 #include "points.h"
 #include "httpd.h"
 #include "prio.h"
+#include "slog.h"
+#include "auth.h"
 
 #define MAX_PAIRS 8
 #define BUF_SIZE  4096
@@ -126,6 +128,7 @@ static void note(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
+    slog_info(msg);
     unsigned long long t = ev_since_start_ns();
     printf("%6llu.%06llu  -- %s\n", t / 1000000000ULL, (t % 1000000000ULL) / 1000, msg);
 }
@@ -380,8 +383,14 @@ static int open_udp(int port)
     return s;
 }
 
+#define WEBPASS_QNX   "/data/home/qnxuser/interceptor_webpass"
+#define WEBPASS_OTHER "./interceptor_webpass"
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "--set-password"))
+        return auth_set_password_interactive(access("/data/home/qnxuser", W_OK) == 0 ? WEBPASS_QNX : WEBPASS_OTHER);
+
     int listen_port = argc > 1 ? atoi(argv[1]) : 5020;
     const char *field_host = argc > 2 ? argv[2] : "192.168.122.1";
     int field_port = argc > 3 ? atoi(argv[3]) : 5021;
@@ -389,6 +398,7 @@ int main(int argc, char **argv)
     int cmd_port = argc > 5 ? atoi(argv[5]) : 6002;
     int web_port = argc > 6 ? atoi(argv[6]) : 8081;
 
+    int slog_ok = slog_init() == 0;
     /* Passthrough first: highest real-time priority in this process. */
     int prio_ok = prio_set(PRIO_PASSTHROUGH) == 0;
     signal(SIGINT, on_signal);
@@ -421,6 +431,7 @@ int main(int argc, char **argv)
          listen_port, field_host, field_port, tap_port, hr_source());
     resmgr_start(resmgr_msg, sizeof resmgr_msg);
     note("/dev: %s", resmgr_msg);
+    note("system log: %s", slog_ok ? "slogger2 buffer set 'interceptor' (slog2info -b interceptor)" : "not available");
     note("priorities: passthrough %d, resmgr %d, black box %d, web %d (SCHED_RR)%s",
          PRIO_PASSTHROUGH, PRIO_RESMGR, PRIO_BLACKBOX, PRIO_WEB, prio_ok ? "" : " - could not set (run as root)");
     note("Also written to %s and %s", LIVE_PATH, EVENTS_PATH);
@@ -428,9 +439,16 @@ int main(int argc, char **argv)
     if (loaded >= 0) note("Taught map loaded: %d motion baselines from %s", loaded, teach_save_path());
     else note("No taught map yet (%s): baselines will come from the first cycles", teach_save_path());
     note("Teach commands: echo start > /dev/interceptor/teach, or UDP :%d", cmd_port);
-    char web_msg[120];
+    char web_msg[120], new_pw[32];
+    if (auth_init(on_qnx_disk ? WEBPASS_QNX : WEBPASS_OTHER, new_pw, sizeof new_pw) != 0)
+        note("technician login: could not set up the password file");
     httpd_start(web_port, web_msg, sizeof web_msg);
     note("%s", web_msg);
+    if (new_pw[0]) {   /* shown once, on this console only (not in any log) */
+        printf("\n  *** Technician web password (first start): %s ***\n"
+               "  *** Change it any time: %s --set-password ***\n\n", new_pw, argv[0]);
+        fflush(stdout);
+    }
 
     long long last_live_ms = 0, last_recent_reset_ms = 0;
     char buf[BUF_SIZE + 1];

@@ -16,7 +16,8 @@ for i in 1 2 3 4; do
   ssh -tt -o BatchMode=yes qnxuser@$QNX_IP "while :; do for v in live events status map alerts meters teach map.json; do cat /dev/interceptor/\$v >/dev/null; done; done" >/dev/null 2>&1 &
 done
 for i in $(seq 1 8); do
-  ( while [ $SECONDS -lt $END ]; do for v in live events status alerts; do curl -s -o /dev/null http://localhost:8090/api/$v; done; done ) &
+  # the web page needs a login now; hammer the login page and the API (401s) - same server thread
+  ( while [ $SECONDS -lt $END ]; do for v in login api/live api/events api/status; do curl -s -o /dev/null http://localhost:8090/$v; done; done ) &
 done
 sleep "$SECS"
 kill $(jobs -p) 2>/dev/null; wait 2>/dev/null
