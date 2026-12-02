@@ -42,6 +42,7 @@ static struct relay_t rel[8];
 
 static void relay_event(const struct event *e)
 {
+    if (e->src != EV_TAP || e->old_v < 0) return;     /* first value seen (start-up snapshot) is not a switch */
     for (int i = 0; i < NREL; i++) {
         struct relay_t *r = &rel[i];
         if (!strcmp(e->name, COIL_CONTACT[i][0])) { r->coil_t = e->t_ns; r->coil_v = e->new_v; r->waiting = 1; }
