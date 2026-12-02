@@ -66,6 +66,13 @@ Relay pick-up times measured passively (MCR 12 ms, M1 30 ms).
 - Self-test ran by itself 62 s after start (PLC traffic seen); result shown on the Checks tab as "automatic" and written into the day file (`selftest 1 WARN WARN -`), so it reaches the daily report and Jira.
 - Shift handover: clock moved past the 22:00 shift change; "last shift 14:00-22:00" kept 1 warning, 15 cycles, self-test WARN; the new shift started clean. Saved in reports/shift.txt so a restart keeps it.
 
+## Technician checks on the real setup (QNX 8.0 VM + OpenPLC, 2026-12-01)
+- Automatic self-test ran by itself on QNX: all 30 inputs, 15 outputs, 8 analog inputs and 3 analog outputs read directly from the field I/O
+  matched what the Interceptor read from OpenPLC's traffic; 0 Modbus errors; 4 relays, 3 safety pairs PASS; ClockCycles() 2.0136 s vs
+  system clock 2.0136 s; disk and taught map (38 motions) PASS. Worst forwarding delay 1.05 ms (VM in WSL).
+- Walk test on QNX: refused with the guard closed (message on the page); started with the guard open; LS_CLAMP_OPEN (tripped by hand)
+  and PB_START (pressed) ticked green.
+
 ## Not yet tested on the real setup
 - F10 coil, F16 seal bypass, F18 filter (tested in the simulator only)
 - Machine reports, technician page, slogger2 on QNX itself

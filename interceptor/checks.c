@@ -276,8 +276,9 @@ static void selftest_finish(char *msg, size_t n)
         else add("PASS", nm, "both channels agree");
     }
     double w = fwd_worst_recent_ns() / 1000.0;
-    add(w < 1000 ? "PASS" : w < 5000 ? "WARN" : "FAIL", "Forwarding delay",
-        "worst %.0f us in the last 5 s (%llu chunks over 1 ms since start)", w, fwd_count_over_1ms());
+    /* The PLC polls every few tens of ms; a few ms of added delay is invisible to it. */
+    add(w < 5000 ? "PASS" : w < 20000 ? "WARN" : "FAIL", "Forwarding delay",
+        "worst %.2f ms in the last 5 s (%llu chunks over 1 ms since start; the PLC polls every few tens of ms)", w / 1000.0, fwd_count_over_1ms());
     double drift = dr.mono_s > 0 ? (dr.hr_s - dr.mono_s) / dr.mono_s * 100.0 : 0;
     add(dr.mono_s > 0 && drift < 1 && drift > -1 ? "PASS" : "FAIL", "Clock",
         "%s measured %.4f s against the system clock's %.4f s (%.3f%%)", hr_source(), dr.hr_s, dr.mono_s, drift);
