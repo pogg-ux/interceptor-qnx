@@ -8,6 +8,7 @@ taught map (start.sh teach once).
   3. F2 welded pump contactor -> E-stop pressed, pump keeps running: mismatch alert
   4. F8 dead eject solenoid   -> broken chain alert, shows which link broke
   5. (extra, --only 5) F4 slow safety relay -> safety response alert
+  6-8 (extra, --only 6,7,8) F6 encoder miscount, F7 weak heater, F5 pump wear
 Each fault is cleared and the machine recovered before the next.
 
 Usage: python3 demo.py [--only 1,3] [--web http://localhost:8090]
@@ -223,5 +224,33 @@ if 5 in only:   # extra scene, not in the default video run
     sim("fault", "F4_sr1_slow", 0)
     print("  " + GRN + "cleared: safety relay replaced" + END)
     recover(after_estop=True)
+
+EXTRA = {
+    6: ("ENCODER MISCOUNT  (F6)", """
+    The index encoder is slipping: each index now measures 15 counts short of
+    the 1000 it measured at Teach. The table still lands on its home sensor,
+    so the PLC is happy, but parts sit slightly off-station.""",
+        ("F6_enc_drop", 15), "F6", 120),
+    7: ("WEAK HEATER  (F7)", """
+    A heater element is weakening. The temperature controller compensates by
+    running the heater harder, so temperature looks normal. The duty it needs
+    to hold temperature climbs.""",
+        ("F7_heater_weak", 0.4), "F7", 240),
+    8: ("PUMP WEAR  (F5)", """
+    The hydraulic pump is wearing. The press still reaches pressure, so the PLC
+    sees nothing, but it takes longer, peaks lower, draws more current and
+    vibrates more than at Teach.""",
+        ("F5_pump_wear", 0.6), "F5", 120),
+}
+for k, (title, story, (fault, value), code, timeout) in EXTRA.items():
+    if k not in only:
+        continue
+    caption(str(k), title, story)
+    ensure_cycling()
+    n0, _ = alerts()
+    sim("fault", fault, value)
+    wait_alert(n0, timeout, code)
+    sim("fault", fault, 0)
+    print("  " + GRN + "cleared" + END)
 
 print("\n" + BOLD + "Demo complete." + END + " Every alert above froze a black-box file on the QNX target.")
