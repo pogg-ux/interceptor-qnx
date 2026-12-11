@@ -73,7 +73,15 @@ Relay pick-up times measured passively (MCR 12 ms, M1 30 ms).
 - Walk test on QNX: refused with the guard closed (message on the page); started with the guard open; LS_CLAMP_OPEN (tripped by hand)
   and PB_START (pressed) ticked green.
 
+## Final checks on the real setup (QNX 8.0 VM + OpenPLC, 2026-12-11)
+- Automatic self-test on QNX: **PASS, 18 checks, 0 failed, 0 warnings** (worst forwarding 0.94 ms; ClockCycles() 2.0141 s vs system clock 2.0141 s; 38 motions trusted).
+- Walk test on QNX with the safety channels: E-stop pair 2 changes together (worst 1 ms), guard pair 2 changes together (worst 4 ms);
+  8 inputs actuated and ticked, the other 23 honestly reported "not seen to change" (result INCOMPLETE, as it should be).
+- **slogger2 on QNX:** `slog2info -b interceptor` (run as root) shows the Interceptor's buffer set with the link opening, the automatic
+  self-test result, two learned-timing WARNINGs, the walk test start and result, and the link closing. As `qnxuser` the buffer is not
+  readable (owner/group only), which is normal QNX log security.
+
 ## Not yet tested on the real setup
 - F10 coil, F16 seal bypass, F18 filter (tested in the simulator only)
-- Machine reports and slogger2 on QNX itself (the technician page, self-test and walk test were run on QNX on 2026-12-01)
+- Machine reports rolling over on QNX itself (tested on Linux with the same code)
 - Desktop pop-up notifications (blocked by Windows/Chrome settings on this PC; dashboard alerts work)
