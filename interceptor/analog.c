@@ -156,9 +156,12 @@ void analog_on_event(const struct event *e)
     }
     if (!strcmp(n, "Y_PRESS_DOWN") && !e->new_v) {           /* stroke + hold end */
         if (hold_on && e->t_ns - hold_t0 >= 200000000ULL) {   /* a real hold, not a touch */
+            int had_peak = M[PEAK].have_base;                /* "90% of normal" needs a normal first */
             sample(PEAK, hold_peak);
-            if (!rise_done) rise_ms = (double)(e->t_ns - hold_t0) / 1e6;   /* never reached */
-            sample(RISE, rise_ms);
+            if (had_peak) {
+                if (!rise_done) rise_ms = (double)(e->t_ns - hold_t0) / 1e6;   /* never reached */
+                sample(RISE, rise_ms);
+            }
         }
         if (stroke_on) {
             if (amps_n) sample(AMPS, amps_sum / amps_n);
