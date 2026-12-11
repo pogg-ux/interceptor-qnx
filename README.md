@@ -54,7 +54,7 @@ Every day the Interceptor writes a short report (`/data/home/qnxuser/reports/`):
 | QNX feature | File | Function(s) | What for |
 |---|---|---|---|
 | `ClockCycles()` + system page `cycles_per_sec` | `interceptor/hrclock.h` | `hr_now_ns()` | Nanosecond timestamps for every event on the timeline |
-| **Resource manager** (`dispatch_create`, `resmgr_attach`, `iofunc_*`, `resmgr_msgread`) | `interceptor/resmgr.c` | `resmgr_start()`, `io_read()`, `io_write()` | `/dev/interceptor/{live,events,status,map,map.json,alerts,teach,meters}`: any QNX tool can `cat` them; Teach commands are written to `/dev/interceptor/teach` |
+| **Resource manager** (`dispatch_create`, `resmgr_attach`, `iofunc_*`, `resmgr_msgread`) | `interceptor/resmgr.c` | `resmgr_start()`, `io_read()`, `io_write()` | `/dev/interceptor/{live,events,status,map,map.json,alerts,teach,meters,expect.json,checks.json,shift.json,report.day,report.week,report.month}`: any QNX tool can `cat` them; Teach commands are written to `/dev/interceptor/teach` |
 | Real-time priorities (`pthread_setschedparam`, `SCHED_RR`) | `interceptor/prio.h` | `prio_set()` | Passthrough 28 > resmgr 16 > black box 12 > web 8: readers can never delay the PLC's traffic |
 | Threads (POSIX on QNX) | `resmgr.c`, `blackbox.c`, `httpd.c` | `resmgr_thread()`, `writer()`, `server()` | Dispatch loop, detached disk writer, web server, all off the passthrough path |
 | System logger (`slog2_register`, `slog2f`, `-lslog2`) | `interceptor/slog.c` | `slog_init()`, `slog_alert()` | Alerts land in the QNX system log: `slog2info -b interceptor` |
@@ -79,7 +79,7 @@ echo start > /dev/interceptor/teach
    bash start.sh teach      # run the Teach Mode walkthrough first (~2.5 min)
    bash stop.sh
    ```
-4. Technician page: **http://localhost:8090** in Chrome or Edge. The first start prints a generated password once on the QNX console; change it as root with `/data/home/qnxuser/interceptor --set-password`. Only a salted hash is stored.
+4. Technician page: **http://localhost:8090** in Chrome or Edge. The first start prints a generated password once on the QNX console; set your own any time from WSL with `bash setpass.sh` (no restart needed). Only a salted hash is stored.
 5. Inject faults: `cd sim && python3 simctl.py fault F1_rate 0.03` (full list in [`PROGRESS.md`](PROGRESS.md)).
 
 Manual build only: `source ~/qnx800/qnxsdp-env.sh && cd interceptor && python3 gen_web.py && qcc -Vgcc_ntox86_64 -O2 -Wall *.c -o interceptor -lsocket -lm`, then copy to the target and run `./interceptor` as root (root is needed to create `/dev/interceptor`).

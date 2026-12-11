@@ -75,5 +75,5 @@ Relay pick-up times measured passively (MCR 12 ms, M1 30 ms).
 
 ## Not yet tested on the real setup
 - F10 coil, F16 seal bypass, F18 filter (tested in the simulator only)
-- Machine reports, technician page, slogger2 on QNX itself
+- Machine reports and slogger2 on QNX itself (the technician page, self-test and walk test were run on QNX on 2026-12-01)
 - Desktop pop-up notifications (blocked by Windows/Chrome settings on this PC; dashboard alerts work)
