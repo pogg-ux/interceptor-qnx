@@ -81,6 +81,18 @@ Relay pick-up times measured passively (MCR 12 ms, M1 30 ms).
   self-test result, two learned-timing WARNINGs, the walk test start and result, and the link closing. As `qnxuser` the buffer is not
   readable (owner/group only), which is normal QNX log security.
 
+## Re-teach with the learning fixes (QNX, 2026-12-11 evening)
+- Teach now runs 20 auto cycles and leaves out odd readings (median-based). Result: **46 motion baselines** (38 with 6 cycles),
+  slowest safety response 42 ms, 75 labels.
+- Pressure rise time fixed: expected **374 ms** (normal band up to 449 ms), last 385 ms. Before the fix the baseline was a
+  meaningless 3052 ms (learned before a normal peak pressure existed).
+- Locating pin: baseline 289 ms, limit 317 ms (was 293 / 310 from 6 cycles, which caused two marginal warnings).
+- Shift handover on QNX: this shift since 14:00, 99 cycles, 4 E-stops, self-test PASS; relay pick-up times MCR 16 ms, M1 41 ms,
+  CR2 13 ms, CR3 11 ms (measured passively from the coil and contact taps).
+- VM boot failure found and fixed: the QEMU disk descriptor written by mkqnximage has no `CID=` line, so QEMU added one
+  `parentCID=` line per boot to a 512-byte file; on boot 20 the line pointing at the disk was cut off and QNX could not mount
+  `/system` or `/data`. `setup/fix_vmdk.sh` now writes a clean descriptor before every boot; the disk data was intact.
+
 ## Not yet tested on the real setup
 - F10 coil, F16 seal bypass, F18 filter (tested in the simulator only)
 - Machine reports rolling over on QNX itself (tested on Linux with the same code)

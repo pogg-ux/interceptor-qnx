@@ -16,7 +16,7 @@ I wanted a box that sits in that cabinet, watches everything on one timeline, an
 ## What it does
 The Interceptor sits in the network path between the PLC and its field I/O and passes all traffic through unchanged. It also listens to signals the PLC can't see: relay coils and contacts, both channels of every safety circuit, and extra sensors the owner adds. Every change from both sides lands on one timeline, timestamped by QNX.
 
-- **Teach Mode:** the technician walks the machine once (operates each device, runs each motion, trips each safety). The Interceptor learns *output → result → time* chains, for example "clamp valve ON → closed switch makes 395 ms later", without ever reading the PLC program. The map is saved on the QNX target and reloads at every start.
+- **Teach Mode:** the technician walks the machine once (operates each device, trips each safety) while it runs 20 normal cycles on its own. The Interceptor learns *output → result → time* chains, for example "clamp valve ON → closed switch makes 395 ms later", without ever reading the PLC program. The map is saved on the QNX target and reloads at every start.
 - **Faults the PLC doesn't see:** a sticking valve, a welded pump contactor, a lagging guard channel, a slow safety relay, pump wear, an encoder slipping, a weak heater, a dead solenoid. Each alert says what the machine showed and what to check first.
 - **Warnings vs faults:** drifting from what the machine learned is a **warning**. Breaking the machine builder's acceptable range, or hard evidence like a welded contact, is a **fault**. Builders set their ranges in a plain file they can ship with the machine.
 - **Black box:** every alert freezes the last 60 seconds of the timeline to disk.
@@ -58,6 +58,8 @@ I built it with Claude as my coding partner. I brought the field knowledge (what
 ## Challenges
 - **Real PLC behavior broke clean assumptions.** OpenPLC switches some outputs in the same scan, a technician releasing Reset was learned as a cause, a heater warming up after idle looked like a weak heater. Each one was found by testing against the real PLC and fixed.
 - **Never delaying the machine.** Traffic is forwarded first and copied for parsing after, and everything else runs at lower priority. The load test was how I proved it.
+- **A VM that stopped booting.** After about twenty boots QNX suddenly couldn't mount its own disk. The cause: the disk descriptor file QEMU uses had no `CID=` line, so QEMU added a line on every boot to a file capped at 512 bytes, until the line pointing at the disk fell off the end. A small script now rewrites a clean descriptor before each boot (`setup/fix_vmdk.sh`).
+- **Learning a good baseline from a short Teach.** Six cycles gave limits so tight that normal VM jitter raised warnings, and one fluke reading could loosen a limit. Teach now runs 20 cycles (the machine runs itself, so it costs the technician nothing) and leaves out readings far from the median before setting each baseline.
 - **Keeping it read-only while still useful for troubleshooting.** I considered a test mode that feeds the PLC fake inputs and decided against it. The walk test and self-test answer "is everything reading right?" without the Interceptor ever taking control.
 
 ## What I learned
