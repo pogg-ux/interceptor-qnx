@@ -63,7 +63,7 @@ I'm not a programmer. Claude (Anthropic's AI) wrote the code, including the PLC 
 - **Keeping it read-only while still useful for troubleshooting.** I considered a test mode that feeds the PLC fake inputs and decided against it. The walk test and self-test answer "is everything reading right?" without the Interceptor ever taking control.
 
 ## What I learned
-How QNX resource managers turn a program's state into files any tool can read, how priority scheduling protects a time-critical path, and how much a PLC doesn't know about the machine it runs.
+How much a PLC doesn't know about the machine it runs. And how QNX resource managers turn a program's state into files any tool can read.
 
 ## What's next
 A Raspberry Pi 5 on QNX 8.0 with isolated listen-only input modules, then a DIN-rail unit with hardware bypass Ethernet (traffic passes straight through if it loses power), Modbus RTU for older machines, and its own backup power so it keeps recording when the E-stop kills the panel.
