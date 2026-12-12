@@ -73,6 +73,7 @@ tmux select-pane -t $S:0.0 -T "QNX console (root) - Interceptor"
 tmux select-pane -t $S:0.1 -T "PLC state"
 tmux select-pane -t $S:0.2 -T "Event timeline  /dev/interceptor/events"
 tmux select-pane -t $S:0.3 -T "Live I/O  /dev/interceptor/live"
+bash "$REPO/setup/fix_vmdk.sh"     # keeps the VM disk descriptor from growing past 512 bytes (see the script)
 tmux send-keys -t $S:0.0 "source ~/qnx800/qnxsdp-env.sh >/dev/null && cd ~/qnxvm && mkqnximage --type=qemu --arch=x86_64 --run" Enter
 
 printf "    waiting for QNX to answer"
