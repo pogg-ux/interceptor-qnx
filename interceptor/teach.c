@@ -144,8 +144,9 @@ static void finish(void)
     nchains_taught = n;
     active = 0;
     save();
-    char msg[72];
-    snprintf(msg, sizeof msg, "finished: %d chains, %d analog, safety %.0f ms, %d labels", n, na, safety_taught_ms, nlabels);
+    char msg[120];
+    snprintf(msg, sizeof msg, "finished: %d chains, %d analog, safety %.0f ms, %d labels; %lu odd readings left out",
+             n, na, safety_taught_ms, nlabels, rules_teach_dropped() + analog_teach_dropped());
     ev_alert("TEACH", msg);
 }
 

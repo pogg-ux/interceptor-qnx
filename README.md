@@ -18,7 +18,7 @@ The same Interceptor, with no code changes, applies to industrial saws, injectio
 | **Taps** | Signals the PLC can't see: relay coils and contacts in the hardwired logic, both channels of every safety circuit, owner-added sensors. |
 | **One timeline** | Every change from both sides, stamped with `ClockCycles()` the moment the Interceptor sees it. |
 | **Mapper** | Learns *output → result → time* chains (e.g. clamp-close valve ON → open switch off +26 ms → closed switch ON +395 ms) **without reading the PLC program**. |
-| **Teach Mode** | The tech walks the machine once (operate devices, run each motion, trip each safety). Baselines and labels are saved on QNX disk and reload at every start. |
+| **Teach Mode** | The tech walks the machine once (operate devices, run each motion, trip each safety) while it runs 20 auto cycles. Odd readings are left out (anything far from the median), so one fluke can't loosen a limit. Baselines and labels are saved on QNX disk and reload at every start. |
 | **Rules** | Plain, explainable checks, no machine learning: timing drift, coil/contact mismatch (welded contact), safety channel discrepancy, slow safety response, broken chain, analog curve shape. |
 | **Black box** | Every alert freezes the last 60 s of the timeline and the I/O state to disk. |
 | **Usage meters** | Pump hours, cycles, strokes, E-stops, counted by the Interceptor itself; they survive power loss, unlike the PLC's counters. |

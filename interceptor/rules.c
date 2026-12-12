@@ -1,4 +1,5 @@
 #include "rules.h"
+#include "robust.h"
 #include "mapper.h"
 #include "io_map.h"
 #include "blackbox.h"
@@ -83,9 +84,35 @@ static struct chain *get_chain(const char *out, int out_v, const char *res, int 
 
 static const char *onoff(int v) { return v ? "ON" : "off"; }
 
+/* Teach Mode keeps every reading of every motion, so the baseline can be
+ * computed with odd readings thrown out (robust.h) when Teach finishes. */
+#define TS_MAX 128
+#define TS_N   64
+struct teach_samples { char out[24]; int out_v; char res[24]; int res_v; double x[TS_N]; int n; };
+static struct teach_samples ts[TS_MAX];
+static int nts;
+static unsigned long teach_dropped;
+
+static void teach_store(const struct map_sample *s)
+{
+    struct teach_samples *t = NULL;
+    for (int i = 0; i < nts; i++)
+        if (ts[i].out_v == s->out_v && ts[i].res_v == s->res_v && !strcmp(ts[i].out, s->out) && !strcmp(ts[i].res, s->res)) { t = &ts[i]; break; }
+    if (!t) {
+        if (nts >= TS_MAX) return;
+        t = &ts[nts++];
+        memset(t, 0, sizeof *t);
+        snprintf(t->out, sizeof t->out, "%s", s->out); t->out_v = s->out_v;
+        snprintf(t->res, sizeof t->res, "%s", s->res); t->res_v = s->res_v;
+    }
+    if (t->n < TS_N) t->x[t->n++] = s->ms;
+}
+unsigned long rules_teach_dropped(void) { return teach_dropped; }
+
 static void timing_sample(const struct map_sample *s)
 {
-    if (!s->trusted || teaching) return;     /* Teach Mode sets baselines at finish */
+    if (teaching) { teach_store(s); return; } /* Teach Mode sets baselines at finish */
+    if (!s->trusted) return;
     struct chain *c = get_chain(s->out, s->out_v, s->res, s->res_v);
     if (!c) return;
     c->last = s->ms;
@@ -174,6 +201,14 @@ void rules_set_baseline(const char *out, int out_v, const char *res, int res_v,
     (void)n;
     struct chain *c = get_chain(out, out_v, res, res_v);
     if (!c) return;
+    for (int i = 0; i < nts; i++) {               /* robust baseline from this Teach's own readings */
+        struct teach_samples *t = &ts[i];
+        if (t->out_v != out_v || t->res_v != res_v || strcmp(t->out, out) || strcmp(t->res, res) || t->n < 5) continue;
+        double m, sd;
+        int kept = robust_stats(t->x, t->n, 5.0, 0.03, &m, &sd);
+        if (kept >= 3) { teach_dropped += (unsigned long)(t->n - kept); mean_ms = m; sd_ms = sd; }
+        break;
+    }
     c->have_base = 1; c->from_teach = 1;
     c->base_mean = mean_ms; c->base_sd = sd_ms;
     c->nrecent = c->irecent = c->over_run = 0;
@@ -182,7 +217,7 @@ void rules_set_baseline(const char *out, int out_v, const char *res, int res_v,
 
 static void reset_safety(void);
 void rules_reset_baselines(void) { nchains = 0; reset_safety(); }
-void rules_set_teaching(int on) { teaching = on; }
+void rules_set_teaching(int on) { if (on && !teaching) { nts = 0; teach_dropped = 0; } teaching = on; }
 
 /* ------------------------------------------------- tap state for pairs */
 #define TAPV_MAX 64

@@ -1,4 +1,5 @@
 #include "analog.h"
+#include "robust.h"
 #include "points.h"
 #include "io_map.h"
 #include "limits.h"
@@ -19,6 +20,7 @@ struct metric {
     int have_base, from_teach;
     double base_mean, base_sd;
     double sum, sum2; int n;    /* learning */
+    double tx[64]; int nt;      /* readings during Teach (robust baseline) */
     /* recent */
     double recent[10]; int nrecent, irecent;
     int over_run, warn_active, trend_active, spec_active;
@@ -86,6 +88,7 @@ static void sample(int k, double v)
         }
         report_row(key, m->meaning, m->unit, v, m->have_base ? m->base_mean : NAN, lo, hi, mn, mx);
     }
+    if (teaching && m->nt < (int)(sizeof m->tx / sizeof m->tx[0])) m->tx[m->nt++] = v;   /* for the robust baseline */
     if (teaching || !m->have_base) {
         m->sum += v; m->sum2 += v * v; m->n++;
         if (!teaching && m->n >= BASE_N) {
@@ -226,7 +229,7 @@ void analog_init(void)
 {
     for (int k = 0; k < NM; k++) {
         struct metric *m = &M[k];
-        m->have_base = m->from_teach = 0; m->sum = m->sum2 = 0; m->n = 0;
+        m->have_base = m->from_teach = 0; m->sum = m->sum2 = 0; m->n = 0; m->nt = 0;
         m->nrecent = m->irecent = m->over_run = m->warn_active = m->trend_active = 0;
         m->samples = 0; m->last = 0;
     }
@@ -235,11 +238,13 @@ void analog_init(void)
 void analog_reset_baselines(void)
 {
     for (int k = 0; k < NM; k++) {
-        M[k].have_base = M[k].from_teach = 0; M[k].sum = M[k].sum2 = 0; M[k].n = 0;
+        M[k].have_base = M[k].from_teach = 0; M[k].sum = M[k].sum2 = 0; M[k].n = 0; M[k].nt = 0;
         M[k].nrecent = M[k].irecent = M[k].over_run = M[k].warn_active = M[k].trend_active = 0;
     }
 }
-void analog_set_teaching(int on) { teaching = on; }
+static unsigned long analog_dropped;
+void analog_set_teaching(int on) { if (on && !teaching) analog_dropped = 0; teaching = on; }
+unsigned long analog_teach_dropped(void) { return analog_dropped; }
 
 int analog_finish_teach(void)
 {
@@ -250,6 +255,11 @@ int analog_finish_teach(void)
         m->base_mean = m->sum / m->n;
         double var = (m->sum2 - m->sum * m->sum / m->n) / (m->n - 1);
         m->base_sd = var > 0 ? sqrt(var) : 0;
+        if (m->nt >= 5) {                /* odd readings out (robust.h) */
+            double mean, sd;
+            int kept = robust_stats(m->tx, m->nt, 0.0, 0.03, &mean, &sd);
+            if (kept >= 3) { analog_dropped += (unsigned long)(m->nt - kept); m->base_mean = mean; m->base_sd = sd; }
+        }
         m->have_base = m->from_teach = 1;
         m->nrecent = m->irecent = m->over_run = 0;
         done++;

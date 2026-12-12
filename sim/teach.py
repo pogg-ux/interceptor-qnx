@@ -12,7 +12,7 @@ The Interceptor only listens; this script presses the simulated buttons
 (simctl) the way a tech would, and sends Teach commands to the Interceptor's
 command port. Nothing here writes to the PLC.
 
-Usage: python3 teach.py [--cycles 6] [--qnx 192.168.122.158] [--no-restart]
+Usage: python3 teach.py [--cycles 20] [--qnx 192.168.122.158] [--no-restart]
 License: MIT
 """
 import argparse
@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
 ap.add_argument("--qnx", default=os.environ.get("QNX_IP", "192.168.122.158"))
 ap.add_argument("--port", type=int, default=6002)
-ap.add_argument("--cycles", type=int, default=6)
+ap.add_argument("--cycles", type=int, default=20)
 ap.add_argument("--cycle-s", type=float, default=10.5)
 ap.add_argument("--no-restart", action="store_true")
 args = ap.parse_args()

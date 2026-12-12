@@ -28,6 +28,8 @@ void analog_on_frame(void);
 void analog_set_teaching(int on);
 /* End of teaching: freeze baselines from what teaching measured. */
 int analog_finish_teach(void);
+/* Odd readings Teach Mode threw out when it set the analog baselines. */
+unsigned long analog_teach_dropped(void);
 void analog_reset_baselines(void);
 size_t analog_format(char *out, size_t max);
 /* Save/load baselines in the taught map. */

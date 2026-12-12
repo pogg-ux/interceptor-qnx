@@ -62,6 +62,8 @@ int rules_safety_baselines(const char **names, double *ms, int max);
 void rules_reset_baselines(void);
 /* While teaching: learn, but don't raise timing/safety alerts. */
 void rules_set_teaching(int on);
+/* Odd readings Teach Mode threw out when it set the baselines. */
+unsigned long rules_teach_dropped(void);
 /* End of teaching: freeze safety baselines; returns the slowest (ms, 0 if none). */
 double rules_finish_teach(void);
 
