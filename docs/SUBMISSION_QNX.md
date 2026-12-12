@@ -65,6 +65,8 @@ I'm not a programmer. Claude (Anthropic's AI) wrote the code, including the PLC 
 ## What I learned
 How much a PLC doesn't know about the machine it runs. And how QNX resource managers turn a program's state into files any tool can read.
 
+Before this I didn't know what QNX was. Then I found out it has most likely been running in my truck all along, watching everything and never getting in the way. That's exactly what I want the Interceptor to be for a factory machine.
+
 ## What's next
 A Raspberry Pi 5 on QNX 8.0 with isolated listen-only input modules, then a DIN-rail unit with hardware bypass Ethernet (traffic passes straight through if it loses power), Modbus RTU for older machines, and its own backup power so it keeps recording when the E-stop kills the panel.
 
