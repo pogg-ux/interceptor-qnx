@@ -16,13 +16,13 @@ I wanted a box that sits in that cabinet, watches everything on one timeline, an
 ## What it does
 The Interceptor sits in the network path between the PLC and its field I/O and passes all traffic through unchanged. It also listens to signals the PLC can't see: relay coils and contacts, both channels of every safety circuit, and extra sensors the owner adds. Every change from both sides lands on one timeline, timestamped by QNX.
 
-- **Teach Mode:** the technician walks the machine once (operates each device, trips each safety) while it runs 20 normal cycles on its own. The Interceptor learns *output → result → time* chains, for example "clamp valve ON → closed switch makes 395 ms later", without ever reading the PLC program. The map is saved on the QNX target and reloads at every start.
+- **Teach Mode:** the technician walks the machine once: operates each button, switch and sensor and names it, trips each safety, and lets the machine run 20 normal cycles on its own. From that the Interceptor learns every input and output, and which input answers each output and how fast, for example "clamp valve ON → clamp closed switch makes 395 ms later", without ever reading the PLC program. The map is saved on the QNX target and reloads at every start.
 - **Faults the PLC doesn't see:** a sticking valve, a welded pump contactor, a lagging guard channel, a slow safety relay, pump wear, an encoder slipping, a weak heater, a dead solenoid. Each alert says what the machine showed and what to check first.
 - **Warnings vs faults:** drifting from what the machine learned is a **warning**. Breaking the machine builder's acceptable range, or hard evidence like a welded contact, is a **fault**. Builders set their ranges in a plain file they can ship with the machine.
 - **Black box:** every alert freezes the last 60 seconds of the timeline to disk.
 - **Technician service page:** a password-protected page served by the Interceptor itself, for a tech standing at the machine with a phone or laptop: live I/O, faults, expected vs actual for every motion, the black box, usage meters and a shift handover.
 - **Self-test and input walk test:** the self-test reads the field I/O directly and proves the Interceptor's view matches, checks every relay contact against its coil and both channels of each safety pair, and runs by itself once a day. The walk test finds dead inputs: with the outputs unpowered, the tech actuates each sensor by hand and watches it tick green. It refuses to start while the outputs have power.
-- **Reports and Jira:** daily, weekly and monthly reports (averages vs learned vs the builder's range, faults, usage). A companion Forge app (separate Codegeist entry) turns alerts and reports into Jira work orders.
+- **Reports:** daily, weekly and monthly reports (averages vs learned vs the builder's range, faults, usage), saved as plain files on the QNX target. They can feed any maintenance or work-order system; as the example, I connected them to Jira, where alerts and reports become work orders.
 
 **Read-only by design.** Nothing in the Interceptor, and nothing on its web page, can drive an output. If it stops, the machine runs exactly as before.
 
@@ -50,10 +50,10 @@ The demo machine is the **Generic Indexing Press Cell**, a fictional heated pres
 
 Full numbers: `TEST_RESULTS.md`.
 
-## How I built it
-C on QNX 8.0 (`qcc -Vgcc_ntox86_64`): about 5,300 lines plus the web page it serves, using only the QNX libraries (no outside dependencies). The simulator and test tools are Python (standard library only). The virtual PLC is OpenPLC v3 running a Structured Text program I wrote for the demo machine. The whole thing starts with one command (`bash start.sh`): it boots QNX in QEMU, builds and deploys the Interceptor, and starts the PLC and the simulator.
+## How it was built
+C on QNX 8.0 (`qcc -Vgcc_ntox86_64`): about 5,300 lines plus the web page it serves, using only the QNX libraries (no outside dependencies). The simulator and test tools are Python (standard library only). The virtual PLC is OpenPLC v3 running a Structured Text program written for the demo machine. The whole thing starts with one command (`bash start.sh`): it boots QNX in QEMU, builds and deploys the Interceptor, and starts the PLC and the simulator.
 
-I built it with Claude as my coding partner. I brought the field knowledge (what fails, what a tech needs to see, what must never happen) and Claude wrote most of the code. Every fault, threshold and number in this write-up was run and measured on the real setup.
+I'm not a programmer. Claude (Anthropic's AI) wrote the code, including the PLC program and the simulator. My part was the design and the field knowledge: what fails on these machines, what a tech needs to see, what must never happen, and what the Interceptor should and shouldn't do. I ran every test on my own PC, and every fault, threshold and number in this write-up was measured there.
 
 ## Challenges
 - **Real PLC behavior broke clean assumptions.** OpenPLC switches some outputs in the same scan, a technician releasing Reset was learned as a cause, a heater warming up after idle looked like a weak heater. Each one was found by testing against the real PLC and fixed.
