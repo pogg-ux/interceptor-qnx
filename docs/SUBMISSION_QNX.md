@@ -2,7 +2,7 @@
 
 **Category:** Robotics & Medical
 **Repo:** https://github.com/pogg-ux/interceptor-qnx (MIT)
-**Video:** (YouTube link here)
+**Video:** https://youtu.be/G4Gm-NPpi-c
 
 **Tagline:** A read-only black box for old factory machines, on QNX 8.0. *"You'll never know it's there, but eventually, you'll know if it isn't."*
 
